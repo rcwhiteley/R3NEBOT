@@ -4,8 +4,8 @@ Bot en TypeScript con Discord.js, SQLite y Drizzle ORM. Los sorteos y sus botone
 
 ## Funcionamiento
 
-- `/sorteo crear`: nombre, premios, duración en minutos (1 a 43 200), cantidad de ganadores (1 a 100), tipo con o sin peso y canal opcional. Requiere **Administrar servidor**.
-- `/sorteo cerrar id`: cierre anticipado. Requiere **Administrar servidor**.
+- `/sorteo crear`: nombre, premios, duración en minutos (1 a 43 200), cantidad de ganadores (1 a 100), tipo con o sin peso y canal opcional. Requiere el rol **SORTEOS** en ese servidor.
+- `/sorteo cerrar id`: cierre anticipado. Requiere el rol **SORTEOS** en ese servidor.
 - Botones **Entrar**, **Salir**, **Participantes** y **Mis posibilidades**. Las listas y posibilidades son visibles solo para quien pulsa el botón.
 - `/historial [canal]`: tabla de participaciones, victorias y ratio (`victorias / participaciones`) de sorteos **con peso**, con botones para cambiar de página. También es privada para quien ejecuta el comando.
 
@@ -16,7 +16,7 @@ El botón de posibilidades muestra la probabilidad exacta para un ganador o sort
 ## Instalación
 
 1. Crea una aplicación y un bot en el [Discord Developer Portal](https://discord.com/developers/applications). Copia el **token** del bot y el **Application ID**.
-2. Instala la aplicación en tu servidor con los scopes `bot` y `applications.commands`. Dale al bot permisos para **Ver canales**, **Enviar mensajes**, **Insertar enlaces** y **Leer historial de mensajes** en los canales de sorteos. El usuario que crea o cierra sorteos necesita **Administrar servidor**.
+2. Instala la aplicación en tu servidor con los scopes `bot` y `applications.commands`. Dale al bot permisos para **Ver canales**, **Enviar mensajes**, **Insertar enlaces** y **Leer historial de mensajes** en los canales de sorteos. Crea un rol llamado exactamente **SORTEOS** y asígnalo a quienes puedan crear y cerrar sorteos. `/historial` y los botones de participación siguen disponibles para los demás miembros.
 3. Copia `.env.example` a `.env` y completa:
 
    ```env

@@ -3,8 +3,8 @@ import {
   Client,
   Events,
   GatewayIntentBits,
+  GuildMember,
   MessageFlags,
-  PermissionFlagsBits,
   REST,
   Routes,
   SlashCommandBuilder,
@@ -15,6 +15,7 @@ import {
   type Message,
 } from 'discord.js';
 import { chanceOfWinning } from './draw.js';
+import { hasSorteosRole, SORTEOS_ROLE_NAME } from './role-access.js';
 import { Store } from './store.js';
 import { closedEmbed, entriesPage, giveawayButtons, historyPage, openEmbed } from './ui.js';
 
@@ -28,7 +29,7 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds], allowedMentions
 const commands = [
   new SlashCommandBuilder()
     .setName('sorteo').setDescription('Administrar sorteos')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .setDefaultMemberPermissions(null)
     .addSubcommand((command) => command.setName('crear').setDescription('Publicar un sorteo')
       .addStringOption((option) => option.setName('nombre').setDescription('Nombre del sorteo').setRequired(true).setMaxLength(100))
       .addStringOption((option) => option.setName('premios').setDescription('Descripción de los premios').setRequired(true).setMaxLength(1000))
@@ -102,6 +103,20 @@ function replyText(result: 'joined' | 'already' | 'left' | 'absent' | 'ended'): 
   }
 }
 
+async function canManageGiveaways(interaction: ChatInputCommandInteraction): Promise<boolean> {
+  if (!interaction.guild || !interaction.member) return false;
+  const memberRoleIds = new Set(
+    interaction.member instanceof GuildMember
+      ? interaction.member.roles.cache.keys()
+      : interaction.member.roles,
+  );
+  let roles = interaction.guild.roles.cache;
+  if (!roles.some((role) => role.name === SORTEOS_ROLE_NAME)) {
+    roles = await interaction.guild.roles.fetch();
+  }
+  return hasSorteosRole(memberRoleIds, roles.values());
+}
+
 async function handleCommand(interaction: ChatInputCommandInteraction): Promise<void> {
   if (!interaction.inGuild() || !interaction.guildId) {
     await interaction.reply({ content: 'Usa este comando en un servidor.', flags: MessageFlags.Ephemeral });
@@ -119,8 +134,8 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
   }
 
   if (interaction.commandName !== 'sorteo') return;
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
-    await interaction.reply({ content: 'Necesitas el permiso Administrar servidor.', flags: MessageFlags.Ephemeral });
+  if (!await canManageGiveaways(interaction)) {
+    await interaction.reply({ content: 'Necesitas el rol SORTEOS de este servidor para crear o cerrar sorteos.', flags: MessageFlags.Ephemeral });
     return;
   }
 
