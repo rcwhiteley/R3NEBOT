@@ -1,0 +1,39 @@
+# Bot de sorteos para Discord
+
+Bot en TypeScript con Discord.js, SQLite y Drizzle ORM. Los sorteos y sus botones siguen funcionando después de reiniciar el proceso.
+
+## Funcionamiento
+
+- `/sorteo crear`: nombre, premios, duración en minutos (1 a 43 200), cantidad de ganadores (1 a 100), tipo con o sin peso y canal opcional. Requiere **Administrar servidor**.
+- `/sorteo cerrar id`: cierre anticipado. Requiere **Administrar servidor**.
+- Botones **Entrar**, **Salir**, **Participantes** y **Mis posibilidades**. Las listas y posibilidades son visibles solo para quien pulsa el botón.
+- `/historial [canal]`: tabla de participaciones, victorias y ratio (`victorias / participaciones`) de sorteos **con peso**, con botones para cambiar de página. También es privada para quien ejecuta el comando.
+
+El peso comienza en 1 para cada usuario y canal. Al cerrar un sorteo **con peso**, los participantes que no ganan suman 1 y cada ganador vuelve a 1. Salir antes del cierre no cuenta como participación. Los sorteos **sin peso** eligen de manera uniforme, y no afectan ni al peso ni al historial. Si hay menos participantes que premios, ganan todos los participantes. Se eligen ganadores distintos.
+
+El botón de posibilidades muestra la probabilidad exacta para un ganador o sorteos sin peso. Con varios ganadores y pesos, muestra una estimación de la probabilidad de ganar al menos un premio y la probabilidad exacta de salir primero.
+
+## Instalación
+
+1. Crea una aplicación y un bot en el [Discord Developer Portal](https://discord.com/developers/applications). Copia el **token** del bot y el **Application ID**.
+2. Instala la aplicación en tu servidor con los scopes `bot` y `applications.commands`. Dale al bot permisos para **Ver canales**, **Enviar mensajes**, **Insertar enlaces** y **Leer historial de mensajes** en los canales de sorteos. El usuario que crea o cierra sorteos necesita **Administrar servidor**.
+3. Copia `.env.example` a `.env` y completa:
+
+   ```env
+   DISCORD_TOKEN=token_del_bot
+   DISCORD_CLIENT_ID=application_id
+   DISCORD_GUILD_ID=id_de_servidor_de_prueba
+   DATABASE_PATH=./data/sorteos.sqlite
+   ```
+
+   `DISCORD_GUILD_ID` es opcional. Si lo configuras, los comandos se registran solo en ese servidor; sin él, se registran globalmente.
+
+4. Usa Node.js **22 o superior**. Ejecuta `npm ci` y `npm start`. El arranque compila TypeScript, aplica las migraciones de Drizzle y conecta el bot. Para probar sin Discord: `npm run build` y `npm test`.
+
+## Cybrancee
+
+Sube `index.js`, `package.json`, `package-lock.json`, `tsconfig.json`, `src/` y `drizzle/` (o usa la integración Git). Crea `.env` en el panel con las variables anteriores. En **Startup**, selecciona una imagen de Node.js 22 o superior, activa **NPM Install** y usa `index.js` como archivo de inicio. El bot crea `data/sorteos.sqlite` automáticamente. Conserva `data/` entre despliegues y respalda la base de datos; para copiar el archivo SQLite de forma manual, detén el bot primero.
+
+El bot revisa cierres pendientes cada 15 segundos y recupera los cierres que vencieron mientras estuvo desconectado. Las migraciones incluidas se aplican al iniciar.
+
+Referencias: [hosting de Cybrancee](https://cybrancee.com/discord-bot-hosting#features), [archivo de inicio en su panel](https://cybrancee.com/learn/knowledge-base/changing-discord-bot-startup-file-on-pterodactyl/), [versión de Node.js](https://cybrancee.com/learn/knowledge-base/how-to-change-the-nodejs-version-of-your-discord-bot/), [instalación de aplicaciones de Discord](https://docs.discord.com/developers/quick-start/getting-started).

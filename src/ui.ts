@@ -1,0 +1,95 @@
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from 'discord.js';
+import type { Giveaway } from './schema.js';
+import type { Store } from './store.js';
+
+const BLUE = 0x5865f2;
+const GREEN = 0x2ecc71;
+const PAGE_SIZE = 10;
+
+export function giveawayButtons(): ActionRowBuilder<ButtonBuilder> {
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId('giveaway:join').setLabel('Entrar').setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId('giveaway:leave').setLabel('Salir').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId('giveaway:entries').setLabel('Participantes').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('giveaway:chance').setLabel('Mis posibilidades').setStyle(ButtonStyle.Primary),
+  );
+}
+
+export function openEmbed(giveaway: Giveaway): EmbedBuilder {
+  return new EmbedBuilder()
+    .setColor(BLUE)
+    .setTitle(`🎉 ${giveaway.name}`)
+    .addFields(
+      { name: 'Premio(s)', value: giveaway.prize.slice(0, 1024) },
+      { name: 'Ganadores', value: String(giveaway.winnerCount), inline: true },
+      { name: 'Tipo', value: giveaway.weighted ? 'Con peso' : 'Sin peso', inline: true },
+      { name: 'Cierra', value: `<t:${Math.floor(giveaway.endsAt / 1000)}:F> (<t:${Math.floor(giveaway.endsAt / 1000)}:R>)` },
+    )
+    .setFooter({ text: `Sorteo #${giveaway.id} · Peso independiente por canal` });
+}
+
+export function closedEmbed(giveaway: Giveaway, winnerIds: string[], participantCount: number): EmbedBuilder {
+  return new EmbedBuilder()
+    .setColor(GREEN)
+    .setTitle(`🏁 ${giveaway.name}`)
+    .setDescription(winnerIds.length ? winnerIds.map((id, index) => `${index + 1}. <@${id}>`).join('\n') : 'Sin participantes')
+    .addFields(
+      { name: 'Premio(s)', value: giveaway.prize.slice(0, 1024) },
+      { name: 'Ganadores', value: String(winnerIds.length), inline: true },
+      { name: 'Participantes', value: String(participantCount), inline: true },
+      { name: 'Tipo', value: giveaway.weighted ? 'Con peso' : 'Sin peso', inline: true },
+    )
+    .setFooter({ text: `Sorteo #${giveaway.id} · Finalizado` });
+}
+
+function pageButtons(kind: 'history' | 'entries', scopeId: string, page: number, pages: number, ownerId: string) {
+  return [new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`page:${kind}:${scopeId}:${page - 1}:${ownerId}`)
+      .setLabel('Anterior').setStyle(ButtonStyle.Secondary).setDisabled(page === 0),
+    new ButtonBuilder()
+      .setCustomId(`page:${kind}:${scopeId}:${page + 1}:${ownerId}`)
+      .setLabel('Siguiente').setStyle(ButtonStyle.Primary).setDisabled(page >= pages - 1),
+  )];
+}
+
+export function entriesPage(store: Store, giveawayId: number, requestedPage: number, ownerId: string) {
+  const total = store.entryCount(giveawayId);
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const page = Math.max(0, Math.min(requestedPage, pages - 1));
+  const rows = store.entryPage(giveawayId, page, PAGE_SIZE);
+  const description = rows.length
+    ? rows.map((row, index) => `${page * PAGE_SIZE + index + 1}. <@${row.userId}>`).join('\n')
+    : 'Todavía no hay participantes.';
+  return {
+    embeds: [new EmbedBuilder().setColor(BLUE).setTitle(`Participantes del sorteo #${giveawayId}`)
+      .setDescription(description).setFooter({ text: `${total} participantes · Página ${page + 1}/${pages}` })],
+    components: pageButtons('entries', String(giveawayId), page, pages, ownerId),
+    allowedMentions: { parse: [] as [] },
+  };
+}
+
+function cleanName(name: string): string {
+  return name.replace(/[\r\n\t`|]/g, ' ').trim().slice(0, 18).padEnd(18, ' ');
+}
+
+export function historyPage(store: Store, guildId: string, channelId: string, requestedPage: number, ownerId: string) {
+  const total = store.historyCount(guildId, channelId);
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const page = Math.max(0, Math.min(requestedPage, pages - 1));
+  const rows = store.historyPage(guildId, channelId, page, PAGE_SIZE);
+  const lines = rows.map((row, index) => {
+    const ratio = `${(100 * row.wins / row.participations).toFixed(1)}%`;
+    return `${String(page * PAGE_SIZE + index + 1).padStart(2)} ${cleanName(`${row.displayName} ·${row.userId.slice(-4)}`)} ${String(row.participations).padStart(5)} ${String(row.wins).padStart(4)} ${ratio.padStart(6)}`;
+  });
+  const table = lines.length
+    ? `\`\`\`text\n#  Usuario             Part. Gan.  Ratio\n${lines.join('\n')}\n\`\`\``
+    : 'Todavía no hay sorteos con peso finalizados con participantes en este canal.';
+  return {
+    embeds: [new EmbedBuilder().setColor(BLUE).setTitle('Historial de sorteos con peso')
+      .setDescription(`Canal: <#${channelId}>\n${table}`)
+      .setFooter({ text: `${total} usuarios · Página ${page + 1}/${pages} · Ratio = ganados / participaciones` })],
+    components: pageButtons('history', channelId, page, pages, ownerId),
+    allowedMentions: { parse: [] as [] },
+  };
+}
