@@ -159,6 +159,10 @@ async function sweep(): Promise<void> {
   }
 }
 
+function runSweep(): void {
+  void sweep().catch((error) => console.error('Error al revisar sorteos pendientes:', error));
+}
+
 function replyText(result: 'joined' | 'already' | 'left' | 'absent' | 'ended'): string {
   switch (result) {
     case 'joined': return 'Ya estás participando. ¡Suerte!';
@@ -386,9 +390,9 @@ client.on(Events.ClientReady, () => {
   console.log(`Conectado como ${client.user?.tag}`);
   if (started) return;
   started = true;
-  void sweep();
+  runSweep();
   void refreshExistingOpenMessages().catch((error) => console.error('Error al actualizar sorteos abiertos:', error));
-  setInterval(() => { void sweep(); }, 60_000);
+  setInterval(runSweep, 60_000);
 });
 
 await registerCommands();
