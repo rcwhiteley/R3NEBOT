@@ -1,158 +1,108 @@
-import { mkdirSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import Database from 'better-sqlite3';
-import { and, asc, count, desc, eq, gt, isNotNull, isNull, lte, max, or, sql } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { PrismaClient, type Giveaway as PgGiveaway } from './generated/prisma/client.js';
 import { drawWinners } from './draw.js';
-import { channelStats, entries, giveaways, winners } from './schema.js';
+import type { Giveaway } from './schema.js';
 
 export type CreateGiveaway = {
-  guildId: string;
-  channelId: string;
-  creatorId: string;
-  distributorId?: string | null;
-  name: string;
-  prize: string;
-  winnerCount: number;
-  weighted: boolean;
-  endsAt: number;
+  guildId: string; channelId: string; creatorId: string; distributorId?: string | null;
+  name: string; prize: string; winnerCount: number; weighted: boolean; endsAt: number;
 };
 
+function asGiveaway(row: PgGiveaway): Giveaway {
+  return { ...row, endsAt: Number(row.endsAt), createdAt: Number(row.createdAt),
+    closedAt: row.closedAt === null ? null : Number(row.closedAt),
+    publishedAt: row.publishedAt === null ? null : Number(row.publishedAt),
+    announcedAt: row.announcedAt === null ? null : Number(row.announcedAt) };
+}
+
 export class Store {
-  private readonly sqlite: Database.Database;
-  private readonly db;
+  private readonly db: PrismaClient;
 
-  constructor(path: string, migrationsFolder = resolve('drizzle')) {
-    if (path !== ':memory:') mkdirSync(dirname(resolve(path)), { recursive: true });
-    this.sqlite = new Database(path);
-    this.sqlite.pragma('foreign_keys = ON');
-    this.sqlite.pragma('busy_timeout = 5000');
-    if (path !== ':memory:') this.sqlite.pragma('journal_mode = WAL');
-    this.db = drizzle(this.sqlite);
-    migrate(this.db, { migrationsFolder });
+  constructor(url = process.env.DATABASE_URL) {
+    if (!url) throw new Error('Configura DATABASE_URL con la conexión PostgreSQL.');
+    this.db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url, max: 5, connectionTimeoutMillis: 5_000 }) });
   }
+  async connect(): Promise<void> { await this.db.$connect(); }
+  async dispose(): Promise<void> { await this.db.$disconnect(); }
 
-  dispose(): void {
-    this.sqlite.close();
-  }
-
-  create(input: CreateGiveaway): number {
-    return this.db.transaction((tx) => {
-      const lastNumber = tx.select({ number: max(giveaways.channelNumber) }).from(giveaways)
-        .where(and(eq(giveaways.guildId, input.guildId), eq(giveaways.channelId, input.channelId)))
-        .get()?.number ?? 0;
-      const result = tx.insert(giveaways).values({
-        ...input,
-        channelNumber: lastNumber + 1,
-        status: 'publishing',
-        createdAt: Date.now(),
-      }).run();
-      return Number(result.lastInsertRowid);
+  async create(input: CreateGiveaway): Promise<number> {
+    return this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${input.guildId}), hashtext(${input.channelId}))::text`;
+      const last = await tx.giveaway.findFirst({ where: { guildId: input.guildId, channelId: input.channelId },
+        orderBy: { channelNumber: 'desc' }, select: { channelNumber: true } });
+      const row = await tx.giveaway.create({ data: { ...input, endsAt: BigInt(input.endsAt),
+        channelNumber: (last?.channelNumber ?? 0) + 1, status: 'publishing', createdAt: BigInt(Date.now()) } });
+      return row.id;
     });
   }
-
-  activate(id: number, messageId: string): void {
-    const result = this.db.update(giveaways)
-      .set({ messageId, status: 'open' })
-      .where(and(eq(giveaways.id, id), eq(giveaways.status, 'publishing'))).run();
-    if (result.changes !== 1) throw new Error(`No se pudo activar el sorteo ${id}`);
+  async activate(id: number, messageId: string): Promise<void> {
+    const result = await this.db.giveaway.updateMany({ where: { id, status: 'publishing' }, data: { messageId, status: 'open' } });
+    if (result.count !== 1) throw new Error(`No se pudo activar el sorteo ${id}`);
+  }
+  async cancelPublishing(id: number): Promise<void> {
+    await this.db.giveaway.deleteMany({ where: { id, status: 'publishing' } });
+  }
+  async get(id: number): Promise<Giveaway | undefined> {
+    const row = await this.db.giveaway.findUnique({ where: { id } });
+    return row ? asGiveaway(row) : undefined;
+  }
+  async getByChannelNumber(guildId: string, channelId: string, channelNumber: number): Promise<Giveaway | undefined> {
+    const row = await this.db.giveaway.findUnique({ where: { guildId_channelId_channelNumber: { guildId, channelId, channelNumber } } });
+    return row ? asGiveaway(row) : undefined;
+  }
+  async getByMessage(messageId: string): Promise<Giveaway | undefined> {
+    const row = await this.db.giveaway.findUnique({ where: { messageId } });
+    return row ? asGiveaway(row) : undefined;
   }
 
-  cancelPublishing(id: number): void {
-    this.db.delete(giveaways).where(and(eq(giveaways.id, id), eq(giveaways.status, 'publishing'))).run();
-  }
-
-  get(id: number) {
-    return this.db.select().from(giveaways).where(eq(giveaways.id, id)).get();
-  }
-
-  getByChannelNumber(guildId: string, channelId: string, channelNumber: number) {
-    return this.db.select().from(giveaways).where(and(
-      eq(giveaways.guildId, guildId),
-      eq(giveaways.channelId, channelId),
-      eq(giveaways.channelNumber, channelNumber),
-    )).get();
-  }
-
-  getByMessage(messageId: string) {
-    return this.db.select().from(giveaways).where(eq(giveaways.messageId, messageId)).get();
-  }
-
-  join(id: number, userId: string, displayName: string, now = Date.now()): 'joined' | 'already' | 'ended' {
-    return this.db.transaction((tx) => {
-      const giveaway = tx.select().from(giveaways).where(eq(giveaways.id, id)).get();
-      if (!giveaway || giveaway.status !== 'open' || now >= giveaway.endsAt) return 'ended';
-      const result = tx.insert(entries).values({ giveawayId: id, userId, displayName, joinedAt: now })
-        .onConflictDoNothing().run();
-      return result.changes === 1 ? 'joined' : 'already';
+  async join(id: number, userId: string, displayName: string, now = Date.now()): Promise<'joined' | 'already' | 'ended'> {
+    return this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM giveaways WHERE id = ${id} FOR UPDATE`;
+      const row = await tx.giveaway.findUnique({ where: { id } });
+      if (!row || row.status !== 'open' || now >= Number(row.endsAt)) return 'ended';
+      const result = await tx.entry.createMany({ data: [{ giveawayId: id, userId, displayName, joinedAt: BigInt(now) }], skipDuplicates: true });
+      return result.count === 1 ? 'joined' : 'already';
     });
   }
-
-  leave(id: number, userId: string, now = Date.now()): 'left' | 'absent' | 'ended' {
-    return this.db.transaction((tx) => {
-      const giveaway = tx.select().from(giveaways).where(eq(giveaways.id, id)).get();
-      if (!giveaway || giveaway.status !== 'open' || now >= giveaway.endsAt) return 'ended';
-      const result = tx.delete(entries).where(and(eq(entries.giveawayId, id), eq(entries.userId, userId))).run();
-      return result.changes === 1 ? 'left' : 'absent';
+  async leave(id: number, userId: string, now = Date.now()): Promise<'left' | 'absent' | 'ended'> {
+    return this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM giveaways WHERE id = ${id} FOR UPDATE`;
+      const row = await tx.giveaway.findUnique({ where: { id } });
+      if (!row || row.status !== 'open' || now >= Number(row.endsAt)) return 'ended';
+      const result = await tx.entry.deleteMany({ where: { giveawayId: id, userId } });
+      return result.count === 1 ? 'left' : 'absent';
     });
   }
-
-  hasEntered(id: number, userId: string): boolean {
-    return !!this.db.select({ userId: entries.userId }).from(entries)
-      .where(and(eq(entries.giveawayId, id), eq(entries.userId, userId))).get();
+  async hasEntered(id: number, userId: string): Promise<boolean> {
+    return (await this.db.entry.findUnique({ where: { giveawayId_userId: { giveawayId: id, userId } } })) !== null;
   }
-
-  entryCount(id: number): number {
-    return this.db.select({ total: count() }).from(entries).where(eq(entries.giveawayId, id)).get()?.total ?? 0;
+  async entryCount(id: number): Promise<number> { return this.db.entry.count({ where: { giveawayId: id } }); }
+  async entryPage(id: number, page: number, size: number): Promise<{ userId: string; displayName: string }[]> {
+    return this.db.entry.findMany({ where: { giveawayId: id }, orderBy: [{ joinedAt: 'asc' }, { userId: 'asc' }],
+      skip: page * size, take: size, select: { userId: true, displayName: true } });
   }
-
-  entryPage(id: number, page: number, size: number) {
-    return this.db.select({ userId: entries.userId, displayName: entries.displayName })
-      .from(entries).where(eq(entries.giveawayId, id))
-      .orderBy(asc(entries.joinedAt), asc(entries.userId)).limit(size).offset(page * size).all();
-  }
-
-  weightedEntrants(id: number) {
-    const giveaway = this.get(id);
+  async weightedEntrants(id: number): Promise<{ userId: string; weight: number }[]> {
+    const giveaway = await this.db.giveaway.findUnique({ where: { id } });
     if (!giveaway) return [];
-    return this.db.select({ userId: entries.userId, weight: channelStats.weight })
-      .from(entries)
-      .leftJoin(channelStats, and(
-        eq(channelStats.guildId, giveaway.guildId),
-        eq(channelStats.channelId, giveaway.channelId),
-        eq(channelStats.userId, entries.userId),
-      ))
-      .where(eq(entries.giveawayId, id)).all()
-      .map((row) => ({ userId: row.userId, weight: row.weight ?? 1 }));
+    const entrants = await this.db.entry.findMany({ where: { giveawayId: id }, select: { userId: true } });
+    if (!entrants.length) return [];
+    const stats = await this.db.channelStat.findMany({ where: { guildId: giveaway.guildId, channelId: giveaway.channelId,
+      userId: { in: entrants.map((row) => row.userId) } }, select: { userId: true, weight: true } });
+    const weights = new Map(stats.map((row) => [row.userId, row.weight]));
+    return entrants.map((row) => ({ userId: row.userId, weight: weights.get(row.userId) ?? 1 }));
+  }
+  async userWeight(guildId: string, channelId: string, userId: string): Promise<number> {
+    const row = await this.db.channelStat.findUnique({ where: { guildId_channelId_userId: { guildId, channelId, userId } } });
+    return row?.weight ?? 1;
   }
 
-  userWeight(guildId: string, channelId: string, userId: string): number {
-    return this.db.select({ weight: channelStats.weight }).from(channelStats)
-      .where(and(eq(channelStats.guildId, guildId), eq(channelStats.channelId, channelId), eq(channelStats.userId, userId)))
-      .get()?.weight ?? 1;
-  }
-
-  dueIds(now = Date.now()): number[] {
-    return this.db.select({ id: giveaways.id }).from(giveaways)
-      .where(and(eq(giveaways.status, 'open'), lte(giveaways.endsAt, now)))
-      .orderBy(asc(giveaways.endsAt)).limit(50).all().map((row) => row.id);
-  }
-
-  pendingWork(now = Date.now()): { dueIds: number[]; unpublishedIds: number[]; unannouncedIds: number[] } {
-    const rows = this.db.select({
-      id: giveaways.id,
-      status: giveaways.status,
-      publishedAt: giveaways.publishedAt,
-      announcedAt: giveaways.announcedAt,
-    }).from(giveaways).where(or(
-      and(eq(giveaways.status, 'open'), lte(giveaways.endsAt, now)),
-      and(eq(giveaways.status, 'closed'), or(isNull(giveaways.publishedAt), isNull(giveaways.announcedAt))),
-    )).orderBy(asc(giveaways.endsAt), asc(giveaways.id)).all();
-
-    const dueIds: number[] = [];
-    const unpublishedIds: number[] = [];
-    const unannouncedIds: number[] = [];
+  async pendingWork(now = Date.now()): Promise<{ dueIds: number[]; unpublishedIds: number[]; unannouncedIds: number[] }> {
+    const rows = await this.db.giveaway.findMany({ where: { OR: [
+      { status: 'open', endsAt: { lte: BigInt(now) } },
+      { status: 'closed', OR: [{ publishedAt: null }, { announcedAt: null }] },
+    ] }, select: { id: true, status: true, publishedAt: true, announcedAt: true },
+    orderBy: [{ endsAt: 'asc' }, { id: 'asc' }] });
+    const dueIds: number[] = [], unpublishedIds: number[] = [], unannouncedIds: number[] = [];
     for (const row of rows) {
       if (row.status === 'open') dueIds.push(row.id);
       else {
@@ -162,130 +112,84 @@ export class Store {
     }
     return { dueIds, unpublishedIds, unannouncedIds };
   }
-
-  activeIds(now = Date.now()): number[] {
-    return this.db.select({ id: giveaways.id }).from(giveaways)
-      .where(and(eq(giveaways.status, 'open'), gt(giveaways.endsAt, now), isNotNull(giveaways.messageId)))
-      .all().map((row) => row.id);
+  async activeIds(now = Date.now()): Promise<number[]> {
+    const rows = await this.db.giveaway.findMany({ where: { status: 'open', endsAt: { gt: BigInt(now) }, messageId: { not: null } }, select: { id: true } });
+    return rows.map((row) => row.id);
+  }
+  async markAnnounced(id: number): Promise<void> {
+    await this.db.giveaway.updateMany({ where: { id, announcedAt: null }, data: { announcedAt: BigInt(Date.now()) } });
   }
 
-  unpublishedIds(): number[] {
-    return this.db.select({ id: giveaways.id }).from(giveaways)
-      .where(and(eq(giveaways.status, 'closed'), sql`${giveaways.publishedAt} is null`))
-      .orderBy(asc(giveaways.closedAt)).limit(50).all().map((row) => row.id);
-  }
-
-  unannouncedIds(): number[] {
-    return this.db.select({ id: giveaways.id }).from(giveaways)
-      .where(and(eq(giveaways.status, 'closed'), isNull(giveaways.announcedAt)))
-      .orderBy(asc(giveaways.closedAt)).limit(50).all().map((row) => row.id);
-  }
-
-  markAnnounced(id: number): void {
-    this.db.update(giveaways).set({ announcedAt: Date.now() })
-      .where(and(eq(giveaways.id, id), isNull(giveaways.announcedAt))).run();
-  }
-
-  settle(id: number, now = Date.now(), force = false): boolean {
-    return this.db.transaction((tx) => {
-      const giveaway = tx.select().from(giveaways).where(eq(giveaways.id, id)).get();
-      if (!giveaway || giveaway.status !== 'open' || (!force && now < giveaway.endsAt)) return false;
-
-      const participants = tx.select({
-        userId: entries.userId,
-        displayName: entries.displayName,
-        weight: channelStats.weight,
-      }).from(entries).leftJoin(channelStats, and(
-        eq(channelStats.guildId, giveaway.guildId),
-        eq(channelStats.channelId, giveaway.channelId),
-        eq(channelStats.userId, entries.userId),
-      )).where(eq(entries.giveawayId, id)).all();
-
-      const selected = drawWinners(
-        participants.map((entry) => ({ ...entry, weight: entry.weight ?? 1 })),
-        giveaway.winnerCount,
-        giveaway.weighted,
-      );
-      const selectedIds = new Set(selected.map((entry) => entry.userId));
-      for (const entry of selected) {
-        tx.insert(winners).values({ giveawayId: id, userId: entry.userId }).run();
+  async settle(id: number, now = Date.now(), force = false): Promise<boolean> {
+    return this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM giveaways WHERE id = ${id} FOR UPDATE`;
+      const giveaway = await tx.giveaway.findUnique({ where: { id } });
+      if (!giveaway || giveaway.status !== 'open' || (!force && now < Number(giveaway.endsAt))) return false;
+      const participants = await tx.entry.findMany({ where: { giveawayId: id } });
+      const stats = giveaway.weighted && participants.length ? await tx.channelStat.findMany({ where: { guildId: giveaway.guildId, channelId: giveaway.channelId,
+        userId: { in: participants.map((row) => row.userId) } }, select: { userId: true, weight: true } }) : [];
+      const weights = new Map(stats.map((row) => [row.userId, row.weight]));
+      const selected = drawWinners(participants.map((row) => ({ userId: row.userId, weight: weights.get(row.userId) ?? 1 })),
+        giveaway.winnerCount, giveaway.weighted);
+      const selectedIds = new Set(selected.map((row) => row.userId));
+      if (selected.length) await tx.winner.createMany({ data: selected.map((row) => ({ giveawayId: id, userId: row.userId })) });
+      if (giveaway.weighted && participants.length) {
+        const changes = JSON.stringify(participants.map((entry) => ({
+          user_id: entry.userId, display_name: entry.displayName, won: selectedIds.has(entry.userId),
+        })));
+        await tx.$executeRaw`
+          INSERT INTO channel_stats (guild_id, channel_id, user_id, display_name, participations, wins, weight)
+          SELECT ${giveaway.guildId}, ${giveaway.channelId}, item.user_id, item.display_name,
+            1, CASE WHEN item.won THEN 1 ELSE 0 END, CASE WHEN item.won THEN 1 ELSE 2 END
+          FROM jsonb_to_recordset(CAST(${changes} AS jsonb)) AS item(user_id text, display_name text, won boolean)
+          ON CONFLICT (guild_id, channel_id, user_id) DO UPDATE SET
+            display_name = EXCLUDED.display_name,
+            participations = channel_stats.participations + 1,
+            wins = channel_stats.wins + EXCLUDED.wins,
+            weight = CASE WHEN EXCLUDED.wins = 1 THEN 1 ELSE channel_stats.weight + 1 END`;
       }
-
-      if (giveaway.weighted) {
-        for (const entry of participants) {
-          const won = selectedIds.has(entry.userId);
-          tx.insert(channelStats).values({
-            guildId: giveaway.guildId,
-            channelId: giveaway.channelId,
-            userId: entry.userId,
-            displayName: entry.displayName,
-            participations: 1,
-            wins: won ? 1 : 0,
-            weight: won ? 1 : 2,
-          }).onConflictDoUpdate({
-            target: [channelStats.guildId, channelStats.channelId, channelStats.userId],
-            set: {
-              displayName: entry.displayName,
-              participations: sql`${channelStats.participations} + 1`,
-              wins: sql`${channelStats.wins} + ${won ? 1 : 0}`,
-              weight: won ? 1 : sql`${channelStats.weight} + 1`,
-            },
-          }).run();
-        }
-      }
-
-      tx.update(giveaways).set({ status: 'closed', closedAt: now })
-        .where(and(eq(giveaways.id, id), eq(giveaways.status, 'open'))).run();
+      await tx.giveaway.update({ where: { id }, data: { status: 'closed', closedAt: BigInt(now) } });
       return true;
-    });
+    }, { timeout: 60_000 });
   }
-
-  winnerIds(id: number): string[] {
-    return this.winnerRows(id).map((row) => row.userId);
+  async winnerIds(id: number): Promise<string[]> {
+    const rows = await this.db.winner.findMany({ where: { giveawayId: id }, orderBy: { userId: 'asc' }, select: { userId: true } });
+    return rows.map((row) => row.userId);
   }
-
-  winnerRows(id: number) {
-    return this.db.select({
-      userId: winners.userId,
-      displayName: entries.displayName,
-      paidAt: winners.paidAt,
-    }).from(winners).innerJoin(entries, and(
-      eq(entries.giveawayId, winners.giveawayId),
-      eq(entries.userId, winners.userId),
-    )).where(eq(winners.giveawayId, id)).orderBy(asc(winners.userId)).all();
+  async winnerRows(id: number): Promise<{ userId: string; displayName: string; paidAt: number | null }[]> {
+    const rows = await this.db.winner.findMany({ where: { giveawayId: id }, orderBy: { userId: 'asc' } });
+    if (!rows.length) return [];
+    const entries = await this.db.entry.findMany({ where: { giveawayId: id, userId: { in: rows.map((row) => row.userId) } },
+      select: { userId: true, displayName: true } });
+    const names = new Map(entries.map((row) => [row.userId, row.displayName]));
+    return rows.map((row) => ({ userId: row.userId, displayName: names.get(row.userId) ?? row.userId,
+      paidAt: row.paidAt === null ? null : Number(row.paidAt) }));
   }
-
-  toggleWinnerPaid(id: number, winnerUserId: string, actorUserId: string, now = Date.now()): 'paid' | 'unpaid' | 'forbidden' | 'missing' | 'open' {
-    return this.db.transaction((tx) => {
-      const giveaway = tx.select().from(giveaways).where(eq(giveaways.id, id)).get();
+  async toggleWinnerPaid(id: number, winnerUserId: string, actorUserId: string, now = Date.now()): Promise<'paid' | 'unpaid' | 'forbidden' | 'missing' | 'open'> {
+    return this.db.$transaction(async (tx) => {
+      const giveaway = await tx.giveaway.findUnique({ where: { id } });
       if (!giveaway) return 'missing';
       if (giveaway.status !== 'closed') return 'open';
       if (actorUserId !== (giveaway.distributorId ?? giveaway.creatorId)) return 'forbidden';
-      const winner = tx.select().from(winners).where(and(eq(winners.giveawayId, id), eq(winners.userId, winnerUserId))).get();
+      await tx.$queryRaw`SELECT user_id FROM winners WHERE giveaway_id = ${id} AND user_id = ${winnerUserId} FOR UPDATE`;
+      const winner = await tx.winner.findUnique({ where: { giveawayId_userId: { giveawayId: id, userId: winnerUserId } } });
       if (!winner) return 'missing';
-      const paidAt = winner.paidAt === null ? now : null;
-      tx.update(winners).set({ paidAt })
-        .where(and(eq(winners.giveawayId, id), eq(winners.userId, winnerUserId))).run();
-      tx.update(giveaways).set({ publishedAt: null }).where(eq(giveaways.id, id)).run();
+      const paidAt = winner.paidAt === null ? BigInt(now) : null;
+      await tx.winner.update({ where: { giveawayId_userId: { giveawayId: id, userId: winnerUserId } }, data: { paidAt } });
+      await tx.giveaway.update({ where: { id }, data: { publishedAt: null } });
       return paidAt === null ? 'unpaid' : 'paid';
     });
   }
-
-  markPublished(id: number): void {
-    this.db.update(giveaways).set({ publishedAt: Date.now() })
-      .where(and(eq(giveaways.id, id), eq(giveaways.status, 'closed'))).run();
+  async markPublished(id: number): Promise<void> {
+    await this.db.giveaway.updateMany({ where: { id, status: 'closed' }, data: { publishedAt: BigInt(Date.now()) } });
   }
-
-  historyCount(guildId: string, channelId: string): number {
-    return this.db.select({ total: count() }).from(channelStats)
-      .where(and(eq(channelStats.guildId, guildId), eq(channelStats.channelId, channelId)))
-      .get()?.total ?? 0;
+  async historyCount(guildId: string, channelId: string): Promise<number> {
+    return this.db.channelStat.count({ where: { guildId, channelId } });
   }
-
-  historyPage(guildId: string, channelId: string, page: number, size: number) {
-    return this.db.select().from(channelStats)
-      .where(and(eq(channelStats.guildId, guildId), eq(channelStats.channelId, channelId)))
-      .orderBy(desc(channelStats.wins), desc(channelStats.participations), asc(channelStats.userId))
-      .limit(size).offset(page * size).all();
+  async historyPage(guildId: string, channelId: string, page: number, size: number): Promise<{
+    guildId: string; channelId: string; userId: string; displayName: string; participations: number; wins: number; weight: number;
+  }[]> {
+    return this.db.channelStat.findMany({ where: { guildId, channelId },
+      orderBy: [{ wins: 'desc' }, { participations: 'desc' }, { userId: 'asc' }], skip: page * size, take: size });
   }
 }

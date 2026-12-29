@@ -1,1 +1,0 @@
-ALTER TABLE `giveaways` ADD `rendered_at` integer;

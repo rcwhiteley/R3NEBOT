@@ -1,0 +1,70 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Giveaway {
+  id            Int      @id @default(autoincrement())
+  guildId       String   @map("guild_id")
+  channelId     String   @map("channel_id")
+  channelNumber Int      @default(0) @map("channel_number")
+  messageId     String?  @unique(map: "giveaways_message_id_unique") @map("message_id")
+  creatorId     String   @map("creator_id")
+  distributorId String?  @map("distributor_id")
+  name          String
+  prize         String
+  winnerCount   Int      @map("winner_count")
+  weighted      Boolean
+  endsAt        BigInt   @map("ends_at")
+  status        String
+  createdAt     BigInt   @map("created_at")
+  closedAt      BigInt?  @map("closed_at")
+  publishedAt   BigInt?  @map("published_at")
+  announcedAt   BigInt?  @map("announced_at")
+  entries       Entry[]
+  winners       Winner[]
+
+  @@unique([guildId, channelId, channelNumber], map: "giveaways_channel_number_unique")
+  @@index([status, endsAt], map: "giveaways_due_idx")
+  @@map("giveaways")
+}
+
+model Entry {
+  giveawayId  Int      @map("giveaway_id")
+  userId      String   @map("user_id")
+  displayName String   @map("display_name")
+  joinedAt    BigInt   @map("joined_at")
+  giveaway    Giveaway @relation(fields: [giveawayId], references: [id], onDelete: Cascade)
+
+  @@id([giveawayId, userId])
+  @@index([giveawayId, joinedAt], map: "entries_giveaway_joined_idx")
+  @@map("entries")
+}
+
+model Winner {
+  giveawayId Int      @map("giveaway_id")
+  userId     String   @map("user_id")
+  paidAt     BigInt?  @map("paid_at")
+  giveaway   Giveaway @relation(fields: [giveawayId], references: [id], onDelete: Cascade)
+
+  @@id([giveawayId, userId])
+  @@map("winners")
+}
+
+model ChannelStat {
+  guildId        String @map("guild_id")
+  channelId      String @map("channel_id")
+  userId         String @map("user_id")
+  displayName    String @map("display_name")
+  participations Int    @default(0)
+  wins           Int    @default(0)
+  weight         Int    @default(1)
+
+  @@id([guildId, channelId, userId])
+  @@index([guildId, channelId, wins], map: "channel_stats_ranking_idx")
+  @@map("channel_stats")
+}

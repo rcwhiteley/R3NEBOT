@@ -2,7 +2,7 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelec
 import type { Giveaway } from './schema.js';
 import type { Store } from './store.js';
 
-type WinnerRow = ReturnType<Store['winnerRows']>[number];
+type WinnerRow = Awaited<ReturnType<Store['winnerRows']>>[number];
 
 const BLUE = 0x5865f2;
 const GREEN = 0x2ecc71;
@@ -97,11 +97,11 @@ function pageButtons(kind: 'history' | 'entries', scopeId: string, page: number,
   )];
 }
 
-export function entriesPage(store: Store, giveaway: Giveaway, requestedPage: number, ownerId: string) {
-  const total = store.entryCount(giveaway.id);
+export async function entriesPage(store: Store, giveaway: Giveaway, requestedPage: number, ownerId: string) {
+  const total = await store.entryCount(giveaway.id);
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const page = Math.max(0, Math.min(requestedPage, pages - 1));
-  const rows = store.entryPage(giveaway.id, page, PAGE_SIZE);
+  const rows = await store.entryPage(giveaway.id, page, PAGE_SIZE);
   const description = rows.length
     ? rows.map((row, index) => `${page * PAGE_SIZE + index + 1}. <@${row.userId}>`).join('\n')
     : 'Todavía no hay participantes.';
@@ -118,10 +118,10 @@ function cleanName(name: string): string {
 }
 
 export async function historyPage(store: Store, guild: Guild, channelId: string, requestedPage: number, ownerId: string) {
-  const total = store.historyCount(guild.id, channelId);
+  const total = await store.historyCount(guild.id, channelId);
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const page = Math.max(0, Math.min(requestedPage, pages - 1));
-  const rows = store.historyPage(guild.id, channelId, page, PAGE_SIZE);
+  const rows = await store.historyPage(guild.id, channelId, page, PAGE_SIZE);
   const names = await Promise.all(rows.map(async (row) => {
     try {
       const member = await guild.members.fetch({ user: row.userId, force: true });

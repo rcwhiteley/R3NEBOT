@@ -15,16 +15,18 @@ import {
   type Message,
   type StringSelectMenuInteraction,
 } from 'discord.js';
+import { config } from 'dotenv';
 import { chanceOfWinning } from './draw.js';
 import { hasSorteosRole, SORTEOS_ROLE_NAME } from './role-access.js';
 import { Store } from './store.js';
 import { closedEmbed, entriesPage, giveawayButtons, historyPage, openEmbed, payoutControls, winnerAnnouncement } from './ui.js';
 
+config({ path: ['.env.local', '.env'], quiet: true });
 const token = process.env.DISCORD_TOKEN;
 const clientId = process.env.DISCORD_CLIENT_ID;
 if (!token || !clientId) throw new Error('Configura DISCORD_TOKEN y DISCORD_CLIENT_ID.');
 
-const store = new Store(process.env.DATABASE_PATH ?? './data/sorteos.sqlite');
+const store = new Store();
 const client = new Client({ intents: [GatewayIntentBits.Guilds], allowedMentions: { parse: [] } });
 
 const commands = [
@@ -68,13 +70,13 @@ function queueMessageEdit<T>(id: number, edit: () => Promise<T>): Promise<T> {
 
 async function refreshOpen(id: number): Promise<void> {
   await queueMessageEdit(id, async () => {
-    const giveaway = store.get(id);
+    const giveaway = await store.get(id);
     if (!giveaway || giveaway.status !== 'open' || !giveaway.messageId || Date.now() >= giveaway.endsAt) return;
     const channel = await client.channels.fetch(giveaway.channelId);
     if (!(channel instanceof TextChannel)) throw new Error(`No se pudo acceder al canal ${giveaway.channelId}`);
     try {
       await channel.messages.edit(giveaway.messageId, {
-        embeds: [openEmbed(giveaway, store.entryCount(id))],
+        embeds: [openEmbed(giveaway, await store.entryCount(id))],
         allowedMentions: { parse: [] },
       });
     } catch (error) {
@@ -88,7 +90,7 @@ async function refreshOpen(id: number): Promise<void> {
 }
 
 async function refreshExistingOpenMessages(): Promise<void> {
-  for (const id of store.activeIds()) {
+  for (const id of await store.activeIds()) {
     try { await refreshOpen(id); } catch (error) { console.error(`Error al actualizar sorteo ${id}:`, error); }
   }
 }
@@ -103,14 +105,14 @@ function scheduleRefresh(id: number): void {
 }
 
 async function updateClosedMessage(id: number): Promise<void> {
-  const giveaway = store.get(id);
+  const giveaway = await store.get(id);
   if (!giveaway || giveaway.status !== 'closed' || !giveaway.messageId) return;
   const channel = await client.channels.fetch(giveaway.channelId);
   if (!(channel instanceof TextChannel)) throw new Error(`No se pudo acceder al canal ${giveaway.channelId}`);
   try {
-    const winnerRows = store.winnerRows(id);
+    const winnerRows = await store.winnerRows(id);
     await channel.messages.edit(giveaway.messageId, {
-      embeds: [closedEmbed(giveaway, winnerRows, store.entryCount(id))],
+      embeds: [closedEmbed(giveaway, winnerRows, await store.entryCount(id))],
       components: payoutControls(winnerRows),
       allowedMentions: { parse: [] },
     });
@@ -122,7 +124,7 @@ async function updateClosedMessage(id: number): Promise<void> {
       throw error;
     }
   }
-  store.markPublished(id);
+  await store.markPublished(id);
 }
 
 async function publishClosed(id: number): Promise<void> {
@@ -131,12 +133,12 @@ async function publishClosed(id: number): Promise<void> {
 
 async function announceWinners(id: number): Promise<void> {
   await queueMessageEdit(id, async () => {
-    const giveaway = store.get(id);
+    const giveaway = await store.get(id);
     if (!giveaway || giveaway.status !== 'closed' || giveaway.announcedAt !== null) return;
     const channel = await client.channels.fetch(giveaway.channelId);
     if (!(channel instanceof TextChannel)) throw new Error(`No se pudo acceder al canal ${giveaway.channelId}`);
-    await channel.send(winnerAnnouncement(giveaway, store.winnerIds(id)));
-    store.markAnnounced(id);
+    await channel.send(winnerAnnouncement(giveaway, await store.winnerIds(id)));
+    await store.markAnnounced(id);
   });
 }
 
@@ -145,10 +147,10 @@ async function sweep(): Promise<void> {
   if (sweepRunning) return;
   sweepRunning = true;
   try {
-    const pending = store.pendingWork();
+    const pending = await store.pendingWork();
     for (const id of pending.dueIds) {
       try {
-        if (store.settle(id)) {
+        if (await store.settle(id)) {
           pending.unpublishedIds.push(id);
           pending.unannouncedIds.push(id);
         }
@@ -214,7 +216,7 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
 
   if (interaction.options.getSubcommand() === 'cerrar') {
     const id = interaction.options.getInteger('id', true);
-    const giveaway = store.getByChannelNumber(interaction.guildId, interaction.channelId, id);
+    const giveaway = await store.getByChannelNumber(interaction.guildId, interaction.channelId, id);
     if (!giveaway) {
       await interaction.reply({ content: 'No encontré ese sorteo en este canal.', flags: MessageFlags.Ephemeral });
       return;
@@ -224,7 +226,7 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
       return;
     }
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const closed = store.settle(giveaway.id, Date.now(), true);
+    const closed = await store.settle(giveaway.id, Date.now(), true);
     if (!closed) {
       await interaction.editReply(`El sorteo #${id} ya estaba finalizado.`);
       return;
@@ -246,7 +248,7 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
     return;
   }
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  const id = store.create({
+  const id = await store.create({
     guildId: interaction.guildId,
     channelId: channel.id,
     creatorId: interaction.user.id,
@@ -257,7 +259,7 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
     weighted: interaction.options.getString('tipo', true) === 'con_peso',
     endsAt: Date.now() + interaction.options.getInteger('duracion_minutos', true) * 60_000,
   });
-  const createdGiveaway = store.get(id)!;
+  const createdGiveaway = (await store.get(id))!;
   let posted: Message | undefined;
   try {
     posted = await channel.send({
@@ -266,9 +268,9 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
       components: [giveawayButtons()],
       allowedMentions: createdGiveaway.distributorId ? { users: [createdGiveaway.distributorId] } : { parse: [] },
     });
-    store.activate(id, posted.id);
+    await store.activate(id, posted.id);
   } catch (error) {
-    store.cancelPublishing(id);
+    await store.cancelPublishing(id);
     if (posted) await posted.delete().catch(() => undefined);
     throw error;
   }
@@ -277,14 +279,14 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
 
 async function handlePayoutSelect(interaction: StringSelectMenuInteraction): Promise<void> {
   if (!/^giveaway:paid:\d+$/.test(interaction.customId)) return;
-  const giveaway = store.getByMessage(interaction.message.id);
+  const giveaway = await store.getByMessage(interaction.message.id);
   if (!giveaway || giveaway.guildId !== interaction.guildId) {
     await interaction.reply({ content: 'No encontré el sorteo.', flags: MessageFlags.Ephemeral });
     return;
   }
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const result = await queueMessageEdit(giveaway.id, async () => {
-    const result = store.toggleWinnerPaid(giveaway.id, interaction.values[0]!, interaction.user.id);
+    const result = await store.toggleWinnerPaid(giveaway.id, interaction.values[0]!, interaction.user.id);
     if (result === 'paid' || result === 'unpaid') await updateClosedMessage(giveaway.id);
     return result;
   });
@@ -314,36 +316,36 @@ async function handleButton(interaction: ButtonInteraction): Promise<void> {
       const guild = interaction.guild ?? await client.guilds.fetch(interaction.guildId);
       await interaction.editReply(await historyPage(store, guild, interaction.channelId, page, ownerId!));
     } else {
-      const giveaway = store.get(Number(scopeId));
+      const giveaway = await store.get(Number(scopeId));
       if (!giveaway || giveaway.guildId !== interaction.guildId) {
         await interaction.reply({ content: 'No encontré el sorteo.', flags: MessageFlags.Ephemeral });
         return;
       }
-      await interaction.update(entriesPage(store, giveaway, page, ownerId!));
+      await interaction.update(await entriesPage(store, giveaway, page, ownerId!));
     }
     return;
   }
 
   if (!interaction.customId.startsWith('giveaway:')) return;
-  const giveaway = store.getByMessage(interaction.message.id);
+  const giveaway = await store.getByMessage(interaction.message.id);
   if (!giveaway || giveaway.guildId !== interaction.guildId) {
     await interaction.reply({ content: 'No encontré el sorteo.', flags: MessageFlags.Ephemeral });
     return;
   }
   const action = interaction.customId.slice('giveaway:'.length);
   if (action === 'join' || action === 'leave') {
-    const result = action === 'join'
+    const result = await (action === 'join'
       ? store.join(giveaway.id, interaction.user.id,
         interaction.member instanceof GuildMember
           ? interaction.member.displayName
           : interaction.member?.nick ?? interaction.user.displayName)
-      : store.leave(giveaway.id, interaction.user.id);
+      : store.leave(giveaway.id, interaction.user.id));
     await interaction.reply({ content: replyText(result), flags: MessageFlags.Ephemeral });
     if (result === 'joined' || result === 'left') scheduleRefresh(giveaway.id);
     return;
   }
   if (action === 'entries') {
-    await interaction.reply({ ...entriesPage(store, giveaway, 0, interaction.user.id), flags: MessageFlags.Ephemeral });
+    await interaction.reply({ ...await entriesPage(store, giveaway, 0, interaction.user.id), flags: MessageFlags.Ephemeral });
     return;
   }
   if (action === 'chance') {
@@ -352,9 +354,11 @@ async function handleButton(interaction: ButtonInteraction): Promise<void> {
       return;
     }
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const entered = store.hasEntered(giveaway.id, interaction.user.id);
-    const entrants = store.weightedEntrants(giveaway.id);
-    const weight = store.userWeight(giveaway.guildId, giveaway.channelId, interaction.user.id);
+    const [entered, entrants, weight] = await Promise.all([
+      store.hasEntered(giveaway.id, interaction.user.id),
+      store.weightedEntrants(giveaway.id),
+      store.userWeight(giveaway.guildId, giveaway.channelId, interaction.user.id),
+    ]);
     if (!entered) entrants.push({ userId: interaction.user.id, weight });
     const chance = chanceOfWinning(entrants, interaction.user.id, giveaway.winnerCount, giveaway.weighted);
     const qualifier = entered ? '' : ' si entras ahora';
@@ -401,5 +405,6 @@ client.on(Events.ClientReady, () => {
   setInterval(runSweep, 60_000);
 });
 
+await store.connect();
 await registerCommands();
 await client.login(token);
