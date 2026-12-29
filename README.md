@@ -45,3 +45,11 @@ Si el panel muestra `Cannot find module './index.js'` y el error menciona `ts-no
 El bot revisa cierres pendientes cada 15 segundos y recupera los cierres que vencieron mientras estuvo desconectado. Las migraciones incluidas se aplican al iniciar.
 
 Referencias: [hosting de Cybrancee](https://cybrancee.com/discord-bot-hosting#features), [selección de loader](https://cybrancee.com/learn/knowledge-base/how-to-change-your-discord-bots-language/), [archivo de inicio en su panel](https://cybrancee.com/learn/knowledge-base/changing-discord-bot-startup-file-on-pterodactyl/), [versión de Node.js](https://cybrancee.com/learn/knowledge-base/how-to-change-the-nodejs-version-of-your-discord-bot/), [instalación de aplicaciones de Discord](https://docs.discord.com/developers/quick-start/getting-started).
+
+## Pella y respaldo de datos
+
+Configura el servidor con runtime **NodeJS**, archivo principal `index.js` y `DATABASE_PATH=./data/sorteos.sqlite` (esta última ruta ya es la predeterminada). Todos los sorteos, pesos e historiales se guardan en `data/sorteos.sqlite`; la carpeta `data/` está excluida de Git.
+
+Pella conserva los archivos creados por el bot durante los despliegues y las restauraciones de código. Al actualizar con un ZIP, incluye el código y las migraciones, sin la carpeta `data/`; deja `replace_data` en su valor predeterminado `false`. Antes de una actualización importante, detén el bot, crea un respaldo en Pella y comprueba que aparezca confirmado en la lista de respaldos. Conserva además una copia fuera de Pella si necesitas protegerte ante la pérdida de la cuenta o del servidor. La base usa SQLite en modo WAL: si copias archivos manualmente, detén el bot y conserva también `sorteos.sqlite-wal` si existe.
+
+Si vienes de otro hosting con datos existentes, detén ambos bots y respalda las dos bases antes de elegir cuál conservar en `data/sorteos.sqlite`. Si ya hubo sorteos en Pella, no sobrescribas su base sin revisar esos datos. Evita tener dos instancias activas con copias distintas de la misma base. Referencias: [archivos y cargas en Pella](https://www.pella.app/docs/reference/files/), [respaldos en Pella](https://www.pella.app/docs/reference/backups/), [despliegues y restauraciones](https://www.pella.app/docs/reference/deploys/), [SQLite WAL](https://sqlite.org/wal.html).
