@@ -9,6 +9,8 @@ Bot en TypeScript con Discord.js, SQLite y Drizzle ORM. Los sorteos y sus botone
 - Botones **Entrar**, **Salir**, **Participantes** y **Mis posibilidades**. Las listas y posibilidades son visibles solo para quien pulsa el botón.
 - `/historial [canal]`: tabla de participaciones, victorias y ratio (`victorias / participaciones`) de sorteos **con peso**, con botones para cambiar de página. También es privada para quien ejecuta el comando.
 
+El mensaje público muestra **Sorteo #ID** en el título (ese ID sirve para `/sorteo cerrar`), el número de participantes y el tiempo restante. Se actualiza al entrar o salir alguien y, mientras esté abierto, aproximadamente cada minuto.
+
 El peso comienza en 1 para cada usuario y canal. Al cerrar un sorteo **con peso**, los participantes que no ganan suman 1 y cada ganador vuelve a 1. Salir antes del cierre no cuenta como participación. Los sorteos **sin peso** eligen de manera uniforme, y no afectan ni al peso ni al historial. Si hay menos participantes que premios, ganan todos los participantes. Se eligen ganadores distintos.
 
 El botón de posibilidades muestra la probabilidad exacta para un ganador o sorteos sin peso. Con varios ganadores y pesos, muestra una estimación de la probabilidad de ganar al menos un premio y la probabilidad exacta de salir primero.

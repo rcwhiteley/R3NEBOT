@@ -54,27 +54,70 @@ async function registerCommands(): Promise<void> {
   console.log(`Comandos registrados ${guildId ? `en el servidor ${guildId}` : 'globalmente'}.`);
 }
 
-async function publishClosed(id: number): Promise<void> {
-  const giveaway = store.get(id);
-  if (!giveaway || giveaway.status !== 'closed' || !giveaway.messageId) return;
-  const channel = await client.channels.fetch(giveaway.channelId);
-  if (!(channel instanceof TextChannel)) throw new Error(`No se pudo acceder al canal ${giveaway.channelId}`);
-  try {
-    const message = await channel.messages.fetch(giveaway.messageId);
-    await message.edit({
-      embeds: [closedEmbed(giveaway, store.winnerIds(id), store.entryCount(id))],
-      components: [],
-      allowedMentions: { parse: [] },
-    });
-  } catch (error) {
-    // A deleted message cannot be edited; the database still keeps the result.
-    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 10008) {
-      console.warn(`El mensaje del sorteo ${id} fue eliminado.`);
-    } else {
-      throw error;
+const messageEdits = new Map<number, Promise<void>>();
+function queueMessageEdit(id: number, edit: () => Promise<void>): Promise<void> {
+  const previous = messageEdits.get(id) ?? Promise.resolve();
+  const current = previous.catch(() => undefined).then(edit);
+  messageEdits.set(id, current);
+  void current.finally(() => {
+    if (messageEdits.get(id) === current) messageEdits.delete(id);
+  }).catch(() => undefined);
+  return current;
+}
+
+async function refreshOpen(id: number): Promise<void> {
+  await queueMessageEdit(id, async () => {
+    const giveaway = store.get(id);
+    if (!giveaway || giveaway.status !== 'open' || !giveaway.messageId || Date.now() >= giveaway.endsAt) return;
+    const channel = await client.channels.fetch(giveaway.channelId);
+    if (!(channel instanceof TextChannel)) throw new Error(`No se pudo acceder al canal ${giveaway.channelId}`);
+    try {
+      await channel.messages.edit(giveaway.messageId, {
+        embeds: [openEmbed(giveaway, store.entryCount(id))],
+        allowedMentions: { parse: [] },
+      });
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 10008) {
+        console.warn(`El mensaje del sorteo ${id} fue eliminado.`);
+      } else {
+        throw error;
+      }
     }
-  }
-  store.markPublished(id);
+    store.markRendered(id);
+  });
+}
+
+const refreshTimers = new Map<number, ReturnType<typeof setTimeout>>();
+function scheduleRefresh(id: number): void {
+  if (refreshTimers.has(id)) return;
+  refreshTimers.set(id, setTimeout(() => {
+    refreshTimers.delete(id);
+    void refreshOpen(id).catch((error) => console.error(`Error al actualizar sorteo ${id}:`, error));
+  }, 750));
+}
+
+async function publishClosed(id: number): Promise<void> {
+  await queueMessageEdit(id, async () => {
+    const giveaway = store.get(id);
+    if (!giveaway || giveaway.status !== 'closed' || !giveaway.messageId) return;
+    const channel = await client.channels.fetch(giveaway.channelId);
+    if (!(channel instanceof TextChannel)) throw new Error(`No se pudo acceder al canal ${giveaway.channelId}`);
+    try {
+      await channel.messages.edit(giveaway.messageId, {
+        embeds: [closedEmbed(giveaway, store.winnerIds(id), store.entryCount(id))],
+        components: [],
+        allowedMentions: { parse: [] },
+      });
+    } catch (error) {
+      // A deleted message cannot be edited; the database still keeps the result.
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 10008) {
+        console.warn(`El mensaje del sorteo ${id} fue eliminado.`);
+      } else {
+        throw error;
+      }
+    }
+    store.markPublished(id);
+  });
 }
 
 let sweepRunning = false;
@@ -87,6 +130,9 @@ async function sweep(): Promise<void> {
     }
     for (const id of store.unpublishedIds()) {
       try { await publishClosed(id); } catch (error) { console.error(`Error al publicar sorteo ${id}:`, error); }
+    }
+    for (const id of store.refreshDueIds()) {
+      try { await refreshOpen(id); } catch (error) { console.error(`Error al actualizar sorteo ${id}:`, error); }
     }
   } finally {
     sweepRunning = false;
@@ -181,7 +227,7 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
   let posted: Message | undefined;
   try {
     posted = await channel.send({
-      embeds: [openEmbed(store.get(id)!)],
+      embeds: [openEmbed(store.get(id)!, 0)],
       components: [giveawayButtons()],
       allowedMentions: { parse: [] },
     });
@@ -229,6 +275,7 @@ async function handleButton(interaction: ButtonInteraction): Promise<void> {
       ? store.join(giveaway.id, interaction.user.id, interaction.user.displayName)
       : store.leave(giveaway.id, interaction.user.id);
     await interaction.reply({ content: replyText(result), flags: MessageFlags.Ephemeral });
+    if (result === 'joined' || result === 'left') scheduleRefresh(giveaway.id);
     return;
   }
   if (action === 'entries') {

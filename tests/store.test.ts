@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import Database from 'better-sqlite3';
 import { Store } from '../src/store.js';
 
 function create(store: Store, channelId: string, weighted: boolean, endsAt = Date.now() + 60_000): number {
@@ -84,5 +85,55 @@ test('recupera un sorteo vencido y sus participaciones después de reiniciar', (
       second.markPublished(id);
       assert.deepEqual(second.unpublishedIds(), []);
     } finally { second.dispose(); }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('programa una actualización del mensaje cada minuto mientras sigue abierto', () => {
+  const store = new Store(':memory:');
+  try {
+    const now = Date.now();
+    const id = create(store, 'channel', true, now + 180_000);
+    assert.equal(store.refreshDueIds(now + 59_000).includes(id), false);
+    assert.equal(store.refreshDueIds(now + 61_000).includes(id), true);
+    store.markRendered(id, now + 61_000);
+    assert.equal(store.refreshDueIds(now + 62_000).includes(id), false);
+    assert.equal(store.refreshDueIds(now + 122_000).includes(id), true);
+    assert.equal(store.refreshDueIds(now + 181_000).includes(id), false);
+  } finally { store.dispose(); }
+});
+
+test('la migración conserva sorteos de una base SQLite anterior', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'sorteos-migration-'));
+  const file = join(directory, 'sorteos.sqlite');
+  const oldMigrations = join(directory, 'old-migrations');
+  try {
+    mkdirSync(join(oldMigrations, 'meta'), { recursive: true });
+    copyFileSync(resolve('drizzle/0000_outstanding_black_bird.sql'), join(oldMigrations, '0000_outstanding_black_bird.sql'));
+    const journal = JSON.parse(readFileSync(resolve('drizzle/meta/_journal.json'), 'utf8'));
+    journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx === 0);
+    writeFileSync(join(oldMigrations, 'meta/_journal.json'), JSON.stringify(journal));
+
+    const now = Date.now();
+    const first = new Store(file, oldMigrations);
+    first.dispose();
+    const legacy = new Database(file);
+    let id: number;
+    try {
+      const result = legacy.prepare(`INSERT INTO giveaways
+        (guild_id, channel_id, message_id, creator_id, name, prize, winner_count, weighted, ends_at, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+          'guild', 'channel', 'message-1', 'admin', 'Prueba', 'Premio', 1, 1, now + 180_000, 'open', now,
+        );
+      id = Number(result.lastInsertRowid);
+      legacy.prepare('INSERT INTO entries (giveaway_id, user_id, display_name, joined_at) VALUES (?, ?, ?, ?)')
+        .run(id, 'a', 'Ana', now);
+    } finally { legacy.close(); }
+
+    const updated = new Store(file);
+    try {
+      assert.equal(updated.entryCount(id), 1);
+      assert.equal(updated.get(id)?.renderedAt, null);
+      assert.equal(updated.refreshDueIds(now + 61_000).includes(id), true);
+    } finally { updated.dispose(); }
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });

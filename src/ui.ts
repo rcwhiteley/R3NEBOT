@@ -15,23 +15,40 @@ export function giveawayButtons(): ActionRowBuilder<ButtonBuilder> {
   );
 }
 
-export function openEmbed(giveaway: Giveaway): EmbedBuilder {
+export function remainingTime(endsAt: number, now: number): string {
+  const milliseconds = endsAt - now;
+  if (milliseconds <= 0) return 'Cerrando…';
+  if (milliseconds < 60_000) return 'Menos de 1 minuto';
+  const minutes = Math.ceil(milliseconds / 60_000);
+  const days = Math.floor(minutes / 1_440);
+  const hours = Math.floor((minutes % 1_440) / 60);
+  const rest = minutes % 60;
+  return [
+    days ? `${days} d` : '',
+    hours ? `${hours} h` : '',
+    rest ? `${rest} min` : '',
+  ].filter(Boolean).join(' ');
+}
+
+export function openEmbed(giveaway: Giveaway, participantCount: number, now = Date.now()): EmbedBuilder {
   return new EmbedBuilder()
     .setColor(BLUE)
-    .setTitle(`🎉 ${giveaway.name}`)
+    .setTitle(`🎉 Sorteo #${giveaway.id} · ${giveaway.name}`)
     .addFields(
       { name: 'Premio(s)', value: giveaway.prize.slice(0, 1024) },
       { name: 'Ganadores', value: String(giveaway.winnerCount), inline: true },
+      { name: 'Participantes', value: String(participantCount), inline: true },
       { name: 'Tipo', value: giveaway.weighted ? 'Con peso' : 'Sin peso', inline: true },
+      { name: 'Tiempo restante', value: remainingTime(giveaway.endsAt, now), inline: true },
       { name: 'Cierra', value: `<t:${Math.floor(giveaway.endsAt / 1000)}:F> (<t:${Math.floor(giveaway.endsAt / 1000)}:R>)` },
     )
-    .setFooter({ text: `Sorteo #${giveaway.id} · Peso independiente por canal` });
+    .setFooter({ text: `Para cerrar: /sorteo cerrar id:${giveaway.id} · Peso independiente por canal` });
 }
 
 export function closedEmbed(giveaway: Giveaway, winnerIds: string[], participantCount: number): EmbedBuilder {
   return new EmbedBuilder()
     .setColor(GREEN)
-    .setTitle(`🏁 ${giveaway.name}`)
+    .setTitle(`🏁 Sorteo #${giveaway.id} · ${giveaway.name}`)
     .setDescription(winnerIds.length ? winnerIds.map((id, index) => `${index + 1}. <@${id}>`).join('\n') : 'Sin participantes')
     .addFields(
       { name: 'Premio(s)', value: giveaway.prize.slice(0, 1024) },
