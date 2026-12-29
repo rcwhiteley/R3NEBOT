@@ -196,21 +196,24 @@ async function canManageGiveaways(interaction: ChatInputCommandInteraction): Pro
 }
 
 async function handleCommand(interaction: ChatInputCommandInteraction): Promise<void> {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   if (!interaction.inGuild() || !interaction.guildId) {
-    await interaction.reply({ content: 'Usa este comando en un servidor.', flags: MessageFlags.Ephemeral });
+    await interaction.editReply('Usa este comando en un servidor.');
     return;
   }
 
   if (interaction.commandName === 'historial') {
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const guild = interaction.guild ?? await client.guilds.fetch(interaction.guildId);
     await interaction.editReply(await historyPage(store, guild, interaction.channelId, 0, interaction.user.id));
     return;
   }
 
-  if (interaction.commandName !== 'sorteo') return;
+  if (interaction.commandName !== 'sorteo') {
+    await interaction.editReply('Comando desconocido.');
+    return;
+  }
   if (!await canManageGiveaways(interaction)) {
-    await interaction.reply({ content: 'Necesitas el rol SORTEOS de este servidor para crear o cerrar sorteos.', flags: MessageFlags.Ephemeral });
+    await interaction.editReply('Necesitas el rol SORTEOS de este servidor para crear o cerrar sorteos.');
     return;
   }
 
@@ -218,14 +221,13 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
     const id = interaction.options.getInteger('id', true);
     const giveaway = await store.getByChannelNumber(interaction.guildId, interaction.channelId, id);
     if (!giveaway) {
-      await interaction.reply({ content: 'No encontré ese sorteo en este canal.', flags: MessageFlags.Ephemeral });
+      await interaction.editReply('No encontré ese sorteo en este canal.');
       return;
     }
     if (giveaway.creatorId !== interaction.user.id) {
-      await interaction.reply({ content: 'Solo quien creó este sorteo puede cerrarlo antes de tiempo.', flags: MessageFlags.Ephemeral });
+      await interaction.editReply('Solo quien creó este sorteo puede cerrarlo antes de tiempo.');
       return;
     }
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const closed = await store.settle(giveaway.id, Date.now(), true);
     if (!closed) {
       await interaction.editReply(`El sorteo #${id} ya estaba finalizado.`);
@@ -244,10 +246,9 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
 
   const channel = interaction.options.getChannel('canal') ?? interaction.channel;
   if (!(channel instanceof TextChannel)) {
-    await interaction.reply({ content: 'Elige un canal de texto.', flags: MessageFlags.Ephemeral });
+    await interaction.editReply('Elige un canal de texto.');
     return;
   }
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const id = await store.create({
     guildId: interaction.guildId,
     channelId: channel.id,
@@ -279,12 +280,12 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
 
 async function handlePayoutSelect(interaction: StringSelectMenuInteraction): Promise<void> {
   if (!/^giveaway:paid:\d+$/.test(interaction.customId)) return;
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const giveaway = await store.getByMessage(interaction.message.id);
   if (!giveaway || giveaway.guildId !== interaction.guildId) {
-    await interaction.reply({ content: 'No encontré el sorteo.', flags: MessageFlags.Ephemeral });
+    await interaction.editReply('No encontré el sorteo.');
     return;
   }
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const result = await queueMessageEdit(giveaway.id, async () => {
     const result = await store.toggleWinnerPaid(giveaway.id, interaction.values[0]!, interaction.user.id);
     if (result === 'paid' || result === 'unpaid') await updateClosedMessage(giveaway.id);
@@ -309,27 +310,32 @@ async function handleButton(interaction: ButtonInteraction): Promise<void> {
       await interaction.reply({ content: 'Esta tabla pertenece a otra persona.', flags: MessageFlags.Ephemeral });
       return;
     }
-    if (!interaction.guildId) return;
+    if (!interaction.guildId) {
+      await interaction.reply({ content: 'Usa este botón en un servidor.', flags: MessageFlags.Ephemeral });
+      return;
+    }
     const page = Number(pageText);
     if (kind === 'history') {
       await interaction.deferUpdate();
       const guild = interaction.guild ?? await client.guilds.fetch(interaction.guildId);
       await interaction.editReply(await historyPage(store, guild, interaction.channelId, page, ownerId!));
     } else {
+      await interaction.deferUpdate();
       const giveaway = await store.get(Number(scopeId));
       if (!giveaway || giveaway.guildId !== interaction.guildId) {
-        await interaction.reply({ content: 'No encontré el sorteo.', flags: MessageFlags.Ephemeral });
+        await interaction.followUp({ content: 'No encontré el sorteo.', flags: MessageFlags.Ephemeral });
         return;
       }
-      await interaction.update(await entriesPage(store, giveaway, page, ownerId!));
+      await interaction.editReply(await entriesPage(store, giveaway, page, ownerId!));
     }
     return;
   }
 
   if (!interaction.customId.startsWith('giveaway:')) return;
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const giveaway = await store.getByMessage(interaction.message.id);
   if (!giveaway || giveaway.guildId !== interaction.guildId) {
-    await interaction.reply({ content: 'No encontré el sorteo.', flags: MessageFlags.Ephemeral });
+    await interaction.editReply('No encontré el sorteo.');
     return;
   }
   const action = interaction.customId.slice('giveaway:'.length);
@@ -340,20 +346,19 @@ async function handleButton(interaction: ButtonInteraction): Promise<void> {
           ? interaction.member.displayName
           : interaction.member?.nick ?? interaction.user.displayName)
       : store.leave(giveaway.id, interaction.user.id));
-    await interaction.reply({ content: replyText(result), flags: MessageFlags.Ephemeral });
+    await interaction.editReply(replyText(result));
     if (result === 'joined' || result === 'left') scheduleRefresh(giveaway.id);
     return;
   }
   if (action === 'entries') {
-    await interaction.reply({ ...await entriesPage(store, giveaway, 0, interaction.user.id), flags: MessageFlags.Ephemeral });
+    await interaction.editReply(await entriesPage(store, giveaway, 0, interaction.user.id));
     return;
   }
   if (action === 'chance') {
     if (giveaway.status !== 'open' || Date.now() >= giveaway.endsAt) {
-      await interaction.reply({ content: 'Este sorteo ya terminó.', flags: MessageFlags.Ephemeral });
+      await interaction.editReply('Este sorteo ya terminó.');
       return;
     }
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const [entered, entrants, weight] = await Promise.all([
       store.hasEntered(giveaway.id, interaction.user.id),
       store.weightedEntrants(giveaway.id),
@@ -372,7 +377,9 @@ async function handleButton(interaction: ButtonInteraction): Promise<void> {
       if (chance.estimated) lines.push(`Probabilidad exacta de salir primero: **${(chance.firstPick * 100).toFixed(2)}%**. La probabilidad total es una estimación.`);
     }
     await interaction.editReply(lines.join('\n'));
+    return;
   }
+  await interaction.editReply('Acción desconocida.');
 }
 
 client.on(Events.InteractionCreate, async (interaction: Interaction) => {
