@@ -15,6 +15,8 @@ En el mensaje principal de un sorteo cerrado, `☐` indica premio pendiente y `�
 
 El peso comienza en 1 para cada usuario y canal. Al cerrar un sorteo **con peso**, los participantes que no ganan suman 1 y cada ganador vuelve a 1. Salir antes del cierre no cuenta como participación. Los sorteos **sin peso** eligen de manera uniforme, y no afectan ni al peso ni al historial. Si hay menos participantes que premios, ganan todos los participantes. Se eligen ganadores distintos.
 
+Cada ganador se elige con una ruleta ponderada: el bot multiplica cada peso por 10, suma los valores y obtiene con `crypto.randomInt` un entero desde 0 hasta el total menos 1. Recorre los intervalos acumulados, selecciona al ganador, lo retira y repite con los restantes. En sorteos sin peso, todos tienen 10 números. Multiplicar por 10 no cambia las probabilidades.
+
 El botón de posibilidades muestra la probabilidad exacta para un ganador o sorteos sin peso. Con varios ganadores y pesos, muestra una estimación de la probabilidad de ganar al menos un premio y la probabilidad exacta de salir primero.
 
 ## Instalación

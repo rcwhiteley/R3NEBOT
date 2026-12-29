@@ -1,30 +1,47 @@
-import { randomBytes } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 
 export type WeightedEntrant = { userId: string; weight: number };
 
-// Exponential race: selecting the lowest keys is equivalent to drawing
-// weighted winners one at a time without replacing a winning user.
+const TICKET_SCALE = 10;
+const MAX_RANDOM_RANGE = 2 ** 48;
+
+function ticketsFor(entrant: WeightedEntrant, weighted: boolean): number {
+  const tickets = (weighted ? entrant.weight : 1) * TICKET_SCALE;
+  if (!Number.isSafeInteger(tickets) || tickets <= 0) throw new RangeError('El peso debe ser un entero positivo.');
+  return tickets;
+}
+
+function totalTickets(entrants: WeightedEntrant[], weighted: boolean): number {
+  const total = entrants.reduce((sum, entrant) => sum + ticketsFor(entrant, weighted), 0);
+  if (!Number.isSafeInteger(total) || total >= MAX_RANDOM_RANGE) throw new RangeError('El peso total supera el rango permitido.');
+  return total;
+}
+
 export function drawWinners<T extends WeightedEntrant>(
   entrants: T[],
   requested: number,
   weighted: boolean,
+  randomNumber: (max: number) => number = randomInt,
 ): T[] {
   const count = Math.min(requested, entrants.length);
   if (count === 0) return [];
   if (count === entrants.length) return [...entrants];
 
-  return entrants
-    .map((entrant) => {
-      const raw = randomBytes(6).readUIntBE(0, 6);
-      const uniform = (raw + 0.5) / 2 ** 48;
-      return {
-        entrant,
-        key: -Math.log(uniform) / (weighted ? entrant.weight : 1),
-      };
-    })
-    .sort((a, b) => a.key - b.key)
-    .slice(0, count)
-    .map(({ entrant }) => entrant);
+  const remaining = [...entrants];
+  const selected: T[] = [];
+  for (let winner = 0; winner < count; winner++) {
+    const total = totalTickets(remaining, weighted);
+    const ticket = randomNumber(total);
+    if (!Number.isSafeInteger(ticket) || ticket < 0 || ticket >= total) throw new RangeError('El número sorteado está fuera del rango.');
+    let cumulative = 0;
+    const index = remaining.findIndex((entrant) => {
+      cumulative += ticketsFor(entrant, weighted);
+      return ticket < cumulative;
+    });
+    if (index < 0) throw new RangeError('El número sorteado está fuera del rango.');
+    selected.push(remaining.splice(index, 1)[0]!);
+  }
+  return selected;
 }
 
 export function chanceOfWinning(
@@ -44,7 +61,8 @@ export function chanceOfWinning(
   if (count === 1) return { probability: firstPick, estimated: false, firstPick };
 
   // The inclusion probability for several weighted winners has no simple
-  // weight/sum formula. Simulate the same race to show an honest estimate.
+  // weight/sum formula. This race has the same weighted-without-replacement
+  // distribution as the sequential roulette used for the real draw.
   const trials = Math.max(400, Math.min(4000, Math.floor(300_000 / entrants.length)));
   let wins = 0;
   for (let trial = 0; trial < trials; trial++) {
