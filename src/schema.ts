@@ -7,6 +7,7 @@ export const giveaways = sqliteTable('giveaways', {
   channelNumber: integer('channel_number').notNull().default(0),
   messageId: text('message_id'),
   creatorId: text('creator_id').notNull(),
+  distributorId: text('distributor_id'),
   name: text('name').notNull(),
   prize: text('prize').notNull(),
   winnerCount: integer('winner_count').notNull(),
@@ -37,6 +38,7 @@ export const entries = sqliteTable('entries', {
 export const winners = sqliteTable('winners', {
   giveawayId: integer('giveaway_id').notNull().references(() => giveaways.id, { onDelete: 'cascade' }),
   userId: text('user_id').notNull(),
+  paidAt: integer('paid_at'),
 }, (table) => [primaryKey({ columns: [table.giveawayId, table.userId] })]);
 
 export const channelStats = sqliteTable('channel_stats', {

@@ -13,11 +13,12 @@ import {
   type ChatInputCommandInteraction,
   type Interaction,
   type Message,
+  type StringSelectMenuInteraction,
 } from 'discord.js';
 import { chanceOfWinning } from './draw.js';
 import { hasSorteosRole, SORTEOS_ROLE_NAME } from './role-access.js';
 import { Store } from './store.js';
-import { closedEmbed, entriesPage, giveawayButtons, historyPage, openEmbed, winnerAnnouncement } from './ui.js';
+import { closedEmbed, entriesPage, giveawayButtons, historyPage, openEmbed, payoutControls, winnerAnnouncement } from './ui.js';
 
 const token = process.env.DISCORD_TOKEN;
 const clientId = process.env.DISCORD_CLIENT_ID;
@@ -37,7 +38,8 @@ const commands = [
       .addIntegerOption((option) => option.setName('ganadores').setDescription('Cantidad de ganadores').setRequired(true).setMinValue(1).setMaxValue(100))
       .addStringOption((option) => option.setName('tipo').setDescription('Tipo de sorteo').setRequired(true)
         .addChoices({ name: 'Con peso', value: 'con_peso' }, { name: 'Sin peso', value: 'sin_peso' }))
-      .addChannelOption((option) => option.setName('canal').setDescription('Canal donde se publicará; por defecto, este canal').addChannelTypes(ChannelType.GuildText)))
+      .addChannelOption((option) => option.setName('canal').setDescription('Canal donde se publicará; por defecto, este canal').addChannelTypes(ChannelType.GuildText))
+      .addUserOption((option) => option.setName('repartidor').setDescription('Persona que marcará los premios entregados; por defecto, el creador')))
     .addSubcommand((command) => command.setName('cerrar').setDescription('Cerrar un sorteo antes de tiempo')
       .addIntegerOption((option) => option.setName('id').setDescription('Número mostrado en el sorteo de este canal').setRequired(true).setMinValue(1))),
   new SlashCommandBuilder().setName('historial').setDescription('Tabla de sorteos con peso de este canal'),
@@ -53,8 +55,8 @@ async function registerCommands(): Promise<void> {
   console.log(`Comandos registrados ${guildId ? `en el servidor ${guildId}` : 'globalmente'}.`);
 }
 
-const messageEdits = new Map<number, Promise<void>>();
-function queueMessageEdit(id: number, edit: () => Promise<void>): Promise<void> {
+const messageEdits = new Map<number, Promise<unknown>>();
+function queueMessageEdit<T>(id: number, edit: () => Promise<T>): Promise<T> {
   const previous = messageEdits.get(id) ?? Promise.resolve();
   const current = previous.catch(() => undefined).then(edit);
   messageEdits.set(id, current);
@@ -95,28 +97,31 @@ function scheduleRefresh(id: number): void {
   }, 750));
 }
 
-async function publishClosed(id: number): Promise<void> {
-  await queueMessageEdit(id, async () => {
-    const giveaway = store.get(id);
-    if (!giveaway || giveaway.status !== 'closed' || !giveaway.messageId) return;
-    const channel = await client.channels.fetch(giveaway.channelId);
-    if (!(channel instanceof TextChannel)) throw new Error(`No se pudo acceder al canal ${giveaway.channelId}`);
-    try {
-      await channel.messages.edit(giveaway.messageId, {
-        embeds: [closedEmbed(giveaway, store.winnerIds(id), store.entryCount(id))],
-        components: [],
-        allowedMentions: { parse: [] },
-      });
-    } catch (error) {
-      // A deleted message cannot be edited; the database still keeps the result.
-      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 10008) {
-        console.warn(`El mensaje del sorteo ${id} fue eliminado.`);
-      } else {
-        throw error;
-      }
+async function updateClosedMessage(id: number): Promise<void> {
+  const giveaway = store.get(id);
+  if (!giveaway || giveaway.status !== 'closed' || !giveaway.messageId) return;
+  const channel = await client.channels.fetch(giveaway.channelId);
+  if (!(channel instanceof TextChannel)) throw new Error(`No se pudo acceder al canal ${giveaway.channelId}`);
+  try {
+    const winnerRows = store.winnerRows(id);
+    await channel.messages.edit(giveaway.messageId, {
+      embeds: [closedEmbed(giveaway, winnerRows, store.entryCount(id))],
+      components: payoutControls(winnerRows),
+      allowedMentions: { parse: [] },
+    });
+  } catch (error) {
+    // A deleted message cannot be edited; the database still keeps the result.
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 10008) {
+      console.warn(`El mensaje del sorteo ${id} fue eliminado.`);
+    } else {
+      throw error;
     }
-    store.markPublished(id);
-  });
+  }
+  store.markPublished(id);
+}
+
+async function publishClosed(id: number): Promise<void> {
+  await queueMessageEdit(id, () => updateClosedMessage(id));
 }
 
 async function announceWinners(id: number): Promise<void> {
@@ -233,18 +238,21 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
     guildId: interaction.guildId,
     channelId: channel.id,
     creatorId: interaction.user.id,
+    distributorId: interaction.options.getUser('repartidor')?.id ?? null,
     name: interaction.options.getString('nombre', true),
     prize: interaction.options.getString('premios', true),
     winnerCount: interaction.options.getInteger('ganadores', true),
     weighted: interaction.options.getString('tipo', true) === 'con_peso',
     endsAt: Date.now() + interaction.options.getInteger('duracion_minutos', true) * 60_000,
   });
+  const createdGiveaway = store.get(id)!;
   let posted: Message | undefined;
   try {
     posted = await channel.send({
-      embeds: [openEmbed(store.get(id)!, 0)],
+      content: createdGiveaway.distributorId ? `📦 Repartidor: <@${createdGiveaway.distributorId}>` : undefined,
+      embeds: [openEmbed(createdGiveaway, 0)],
       components: [giveawayButtons()],
-      allowedMentions: { parse: [] },
+      allowedMentions: createdGiveaway.distributorId ? { users: [createdGiveaway.distributorId] } : { parse: [] },
     });
     store.activate(id, posted.id);
   } catch (error) {
@@ -252,7 +260,31 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
     if (posted) await posted.delete().catch(() => undefined);
     throw error;
   }
-  await interaction.editReply(`Sorteo #${store.get(id)!.channelNumber} publicado en <#${channel.id}>.`);
+  await interaction.editReply(`Sorteo #${createdGiveaway.channelNumber} publicado en <#${channel.id}>.`);
+}
+
+async function handlePayoutSelect(interaction: StringSelectMenuInteraction): Promise<void> {
+  if (!/^giveaway:paid:\d+$/.test(interaction.customId)) return;
+  const giveaway = store.getByMessage(interaction.message.id);
+  if (!giveaway || giveaway.guildId !== interaction.guildId) {
+    await interaction.reply({ content: 'No encontré el sorteo.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const result = await queueMessageEdit(giveaway.id, async () => {
+    const result = store.toggleWinnerPaid(giveaway.id, interaction.values[0]!, interaction.user.id);
+    if (result === 'paid' || result === 'unpaid') await updateClosedMessage(giveaway.id);
+    return result;
+  });
+  if (result === 'forbidden') {
+    await interaction.editReply('Solo el repartidor asignado puede marcar las entregas. Si no hay repartidor, puede hacerlo el creador.');
+    return;
+  }
+  if (result === 'missing' || result === 'open') {
+    await interaction.editReply('Ese ganador ya no está disponible para marcar.');
+    return;
+  }
+  await interaction.editReply(result === 'paid' ? 'Premio marcado como entregado.' : 'Premio marcado como pendiente.');
 }
 
 async function handleButton(interaction: ButtonInteraction): Promise<void> {
@@ -331,6 +363,7 @@ client.on(Events.InteractionCreate, async (interaction: Interaction) => {
   try {
     if (interaction.isChatInputCommand()) await handleCommand(interaction);
     else if (interaction.isButton()) await handleButton(interaction);
+    else if (interaction.isStringSelectMenu()) await handlePayoutSelect(interaction);
   } catch (error) {
     console.error('Error de interacción:', error);
     const content = 'Ocurrió un error. Revisa los permisos del bot o vuelve a intentarlo.';

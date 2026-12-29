@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Guild } from 'discord.js';
 import { Store } from '../src/store.js';
-import { closedEmbed, entriesPage, historyPage, openEmbed, remainingTime, winnerAnnouncement } from '../src/ui.js';
+import { closedEmbed, entriesPage, historyPage, openEmbed, payoutControls, remainingTime, winnerAnnouncement } from '../src/ui.js';
 
 test('el mensaje abierto identifica el sorteo y muestra participantes y tiempo restante', () => {
   const store = new Store(':memory:');
@@ -97,5 +97,27 @@ test('el aviso separado enumera a los ganadores y admite sorteos sin participant
     assert.match(announcement.content, /<@2222>/);
     assert.deepEqual(announcement.allowedMentions, { users: ['1111', '2222'] });
     assert.match(winnerAnnouncement(giveaway, []).content, /sin participantes/);
+  } finally { store.dispose(); }
+});
+
+test('el mensaje principal muestra casillas y menús para hasta 100 ganadores', () => {
+  const store = new Store(':memory:');
+  try {
+    const id = store.create({
+      guildId: 'guild', channelId: 'channel', creatorId: 'admin', distributorId: 'delivery',
+      name: 'Prueba', prize: 'Premio', winnerCount: 100, weighted: true, endsAt: Date.now() + 60_000,
+    });
+    const giveaway = store.get(id)!;
+    const rows = Array.from({ length: 100 }, (_, index) => ({
+      userId: String(index + 1), displayName: `Personaje ${index + 1}`, paidAt: index === 1 ? 12345 : null,
+    }));
+    const embed = closedEmbed(giveaway, rows, 100).toJSON();
+    assert.match(embed.description ?? '', /1\. <@1> ☐/);
+    assert.match(embed.description ?? '', /2\. <@2> ☑/);
+    assert.equal(embed.fields?.find((field) => field.name === 'Repartidor')?.value, '<@delivery>');
+    const controls = payoutControls(rows);
+    assert.equal(controls.length, 4);
+    for (const control of controls) assert.equal(control.toJSON().components[0]?.options.length, 25);
+    assert.equal(payoutControls([]).length, 0);
   } finally { store.dispose(); }
 });

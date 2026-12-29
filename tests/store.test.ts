@@ -84,6 +84,51 @@ test('el aviso de ganadores queda pendiente hasta marcarlo como enviado', () => 
   } finally { store.dispose(); }
 });
 
+test('solo el repartidor marca entregas y el estado persiste después de reiniciar', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'sorteos-entregas-'));
+  const file = join(directory, 'sorteos.sqlite');
+  try {
+    const first = new Store(file);
+    const id = first.create({
+      guildId: 'guild', channelId: 'channel', creatorId: 'admin', distributorId: 'delivery',
+      name: 'Prueba', prize: 'Premio', winnerCount: 1, weighted: true, endsAt: Date.now() + 60_000,
+    });
+    first.activate(id, 'message');
+    first.join(id, 'winner', 'Personaje');
+    assert.equal(first.toggleWinnerPaid(id, 'winner', 'delivery'), 'open');
+    first.settle(id, Date.now(), true);
+    assert.equal(first.toggleWinnerPaid(id, 'winner', 'admin'), 'forbidden');
+    assert.equal(first.toggleWinnerPaid(id, 'someone-else', 'delivery'), 'missing');
+    assert.equal(first.toggleWinnerPaid(id, 'winner', 'delivery', 12345), 'paid');
+    assert.equal(first.winnerRows(id)[0]?.paidAt, 12345);
+    assert.deepEqual(first.unpublishedIds(), [id]);
+    first.dispose();
+
+    const second = new Store(file);
+    try {
+      assert.equal(second.get(id)?.distributorId, 'delivery');
+      assert.equal(second.winnerRows(id)[0]?.paidAt, 12345);
+      assert.deepEqual(second.unpublishedIds(), [id]);
+      second.markPublished(id);
+      assert.deepEqual(second.unpublishedIds(), []);
+      assert.equal(second.toggleWinnerPaid(id, 'winner', 'delivery'), 'unpaid');
+      assert.equal(second.winnerRows(id)[0]?.paidAt, null);
+      assert.deepEqual(second.unpublishedIds(), [id]);
+    } finally { second.dispose(); }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('si no hay repartidor, el creador puede marcar los premios', () => {
+  const store = new Store(':memory:');
+  try {
+    const id = create(store, 'channel', true);
+    store.join(id, 'winner', 'Personaje');
+    store.settle(id, Date.now(), true);
+    assert.equal(store.toggleWinnerPaid(id, 'winner', 'another-user'), 'forbidden');
+    assert.equal(store.toggleWinnerPaid(id, 'winner', 'admin'), 'paid');
+  } finally { store.dispose(); }
+});
+
 test('participación cierra a tiempo y el peso es independiente por canal', () => {
   const store = new Store(':memory:');
   try {
@@ -170,6 +215,9 @@ test('la migración conserva sorteos de una base SQLite anterior', () => {
         );
       legacy.prepare('INSERT INTO entries (giveaway_id, user_id, display_name, joined_at) VALUES (?, ?, ?, ?)')
         .run(id, 'a', 'Ana', now);
+      legacy.prepare('INSERT INTO entries (giveaway_id, user_id, display_name, joined_at) VALUES (?, ?, ?, ?)')
+        .run(secondId, 'b', 'Beto', now);
+      legacy.prepare('INSERT INTO winners (giveaway_id, user_id) VALUES (?, ?)').run(secondId, 'b');
     } finally { legacy.close(); }
 
     const updated = new Store(file);
@@ -179,6 +227,8 @@ test('la migración conserva sorteos de una base SQLite anterior', () => {
       assert.equal(updated.get(id)?.channelNumber, 1);
       assert.equal(updated.getByChannelNumber('guild', 'channel', 2)?.name, 'Segundo');
       assert.equal(updated.get(secondId)?.publishedAt, null);
+      assert.equal(updated.get(secondId)?.distributorId, null);
+      assert.equal(updated.winnerRows(secondId)[0]?.paidAt, null);
       assert.notEqual(updated.get(secondId)?.announcedAt, null);
       assert.ok(updated.unpublishedIds().includes(secondId));
       assert.equal(updated.getByChannelNumber('guild', 'other-channel', 1)?.name, 'Otro canal');

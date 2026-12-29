@@ -1,6 +1,8 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, type Guild } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelectMenuBuilder, type Guild } from 'discord.js';
 import type { Giveaway } from './schema.js';
 import type { Store } from './store.js';
+
+type WinnerRow = ReturnType<Store['winnerRows']>[number];
 
 const BLUE = 0x5865f2;
 const GREEN = 0x2ecc71;
@@ -39,24 +41,46 @@ export function openEmbed(giveaway: Giveaway, participantCount: number, now = Da
       { name: 'Ganadores', value: String(giveaway.winnerCount), inline: true },
       { name: 'Participantes', value: String(participantCount), inline: true },
       { name: 'Tipo', value: giveaway.weighted ? 'Con peso' : 'Sin peso', inline: true },
+      { name: 'Repartidor', value: giveaway.distributorId ? `<@${giveaway.distributorId}>` : `<@${giveaway.creatorId}> (creador)`, inline: true },
       { name: 'Tiempo restante', value: remainingTime(giveaway.endsAt, now), inline: true },
       { name: 'Cierra', value: `<t:${Math.floor(giveaway.endsAt / 1000)}:F> (<t:${Math.floor(giveaway.endsAt / 1000)}:R>)` },
     )
     .setFooter({ text: `Para cerrar en este canal: /sorteo cerrar id:${giveaway.channelNumber} · Peso independiente por canal` });
 }
 
-export function closedEmbed(giveaway: Giveaway, winnerIds: string[], participantCount: number): EmbedBuilder {
+export function closedEmbed(giveaway: Giveaway, winnerRows: WinnerRow[], participantCount: number): EmbedBuilder {
   return new EmbedBuilder()
     .setColor(GREEN)
     .setTitle(`🏁 Sorteo #${giveaway.channelNumber} · ${giveaway.name}`)
-    .setDescription(winnerIds.length ? winnerIds.map((id, index) => `${index + 1}. <@${id}>`).join('\n') : 'Sin participantes')
+    .setDescription(winnerRows.length ? winnerRows.map((row, index) => `${index + 1}. <@${row.userId}> ${row.paidAt === null ? '☐' : '☑'}`).join('\n') : 'Sin participantes')
     .addFields(
       { name: 'Premio(s)', value: giveaway.prize.slice(0, 1024) },
-      { name: 'Ganadores', value: String(winnerIds.length), inline: true },
+      { name: 'Ganadores', value: String(winnerRows.length), inline: true },
       { name: 'Participantes', value: String(participantCount), inline: true },
       { name: 'Tipo', value: giveaway.weighted ? 'Con peso' : 'Sin peso', inline: true },
+      { name: 'Repartidor', value: giveaway.distributorId ? `<@${giveaway.distributorId}>` : `<@${giveaway.creatorId}> (creador)`, inline: true },
     )
-    .setFooter({ text: `Sorteo #${giveaway.channelNumber} · Finalizado` });
+    .setFooter({ text: winnerRows.length
+      ? `Sorteo #${giveaway.channelNumber} · Selecciona un ganador para cambiar su entrega`
+      : `Sorteo #${giveaway.channelNumber} · Finalizado` });
+}
+
+export function payoutControls(rows: WinnerRow[]): ActionRowBuilder<StringSelectMenuBuilder>[] {
+  const controls: ActionRowBuilder<StringSelectMenuBuilder>[] = [];
+  for (let offset = 0; offset < rows.length; offset += 25) {
+    const options = rows.slice(offset, offset + 25).map((row, index) => ({
+      label: `${offset + index + 1}. ${row.displayName.replace(/\s+/g, ' ').trim() || 'Ganador'}`.slice(0, 100),
+      description: row.paidAt === null ? 'Pendiente de entrega' : 'Entregado',
+      value: row.userId,
+    }));
+    controls.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(`giveaway:paid:${offset / 25}`)
+        .setPlaceholder(`Cambiar entrega: ganadores ${offset + 1}-${offset + options.length}`)
+        .addOptions(options),
+    ));
+  }
+  return controls;
 }
 
 export function winnerAnnouncement(giveaway: Giveaway, winnerIds: string[]) {

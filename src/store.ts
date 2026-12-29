@@ -11,6 +11,7 @@ export type CreateGiveaway = {
   guildId: string;
   channelId: string;
   creatorId: string;
+  distributorId?: string | null;
   name: string;
   prize: string;
   winnerCount: number;
@@ -227,8 +228,34 @@ export class Store {
   }
 
   winnerIds(id: number): string[] {
-    return this.db.select({ userId: winners.userId }).from(winners)
-      .where(eq(winners.giveawayId, id)).all().map((row) => row.userId);
+    return this.winnerRows(id).map((row) => row.userId);
+  }
+
+  winnerRows(id: number) {
+    return this.db.select({
+      userId: winners.userId,
+      displayName: entries.displayName,
+      paidAt: winners.paidAt,
+    }).from(winners).innerJoin(entries, and(
+      eq(entries.giveawayId, winners.giveawayId),
+      eq(entries.userId, winners.userId),
+    )).where(eq(winners.giveawayId, id)).orderBy(asc(winners.userId)).all();
+  }
+
+  toggleWinnerPaid(id: number, winnerUserId: string, actorUserId: string, now = Date.now()): 'paid' | 'unpaid' | 'forbidden' | 'missing' | 'open' {
+    return this.db.transaction((tx) => {
+      const giveaway = tx.select().from(giveaways).where(eq(giveaways.id, id)).get();
+      if (!giveaway) return 'missing';
+      if (giveaway.status !== 'closed') return 'open';
+      if (actorUserId !== (giveaway.distributorId ?? giveaway.creatorId)) return 'forbidden';
+      const winner = tx.select().from(winners).where(and(eq(winners.giveawayId, id), eq(winners.userId, winnerUserId))).get();
+      if (!winner) return 'missing';
+      const paidAt = winner.paidAt === null ? now : null;
+      tx.update(winners).set({ paidAt })
+        .where(and(eq(winners.giveawayId, id), eq(winners.userId, winnerUserId))).run();
+      tx.update(giveaways).set({ publishedAt: null }).where(eq(giveaways.id, id)).run();
+      return paidAt === null ? 'unpaid' : 'paid';
+    });
   }
 
   markPublished(id: number): void {
