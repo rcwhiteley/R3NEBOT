@@ -84,8 +84,13 @@ async function refreshOpen(id: number): Promise<void> {
         throw error;
       }
     }
-    store.markRendered(id);
   });
+}
+
+async function refreshExistingOpenMessages(): Promise<void> {
+  for (const id of store.activeIds()) {
+    try { await refreshOpen(id); } catch (error) { console.error(`Error al actualizar sorteo ${id}:`, error); }
+  }
 }
 
 const refreshTimers = new Map<number, ReturnType<typeof setTimeout>>();
@@ -148,9 +153,6 @@ async function sweep(): Promise<void> {
     }
     for (const id of store.unannouncedIds()) {
       try { await announceWinners(id); } catch (error) { console.error(`Error al anunciar ganadores del sorteo ${id}:`, error); }
-    }
-    for (const id of store.refreshDueIds()) {
-      try { await refreshOpen(id); } catch (error) { console.error(`Error al actualizar sorteo ${id}:`, error); }
     }
   } finally {
     sweepRunning = false;
@@ -385,6 +387,7 @@ client.on(Events.ClientReady, () => {
   if (started) return;
   started = true;
   void sweep();
+  void refreshExistingOpenMessages().catch((error) => console.error('Error al actualizar sorteos abiertos:', error));
   setInterval(() => { void sweep(); }, 15_000);
 });
 

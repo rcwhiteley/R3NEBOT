@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Guild } from 'discord.js';
 import { Store } from '../src/store.js';
-import { closedEmbed, entriesPage, historyPage, openEmbed, payoutControls, remainingTime, winnerAnnouncement } from '../src/ui.js';
+import { closedEmbed, entriesPage, historyPage, openEmbed, payoutControls, winnerAnnouncement } from '../src/ui.js';
 
-test('el mensaje abierto identifica el sorteo y muestra participantes y tiempo restante', () => {
+test('el mensaje abierto identifica el sorteo y muestra participantes y cierre relativo', () => {
   const store = new Store(':memory:');
   try {
     const now = Date.now();
@@ -13,20 +13,15 @@ test('el mensaje abierto identifica el sorteo y muestra participantes y tiempo r
       prize: 'Premio', winnerCount: 1, weighted: true, endsAt: now + 120_000,
     });
     const giveaway = store.get(id)!;
-    const embed = openEmbed(giveaway, 2, now).toJSON();
+    const embed = openEmbed(giveaway, 2).toJSON();
     assert.equal(embed.title, `🎉 Sorteo #${id} · Prueba`);
     assert.equal(embed.fields?.find((field) => field.name === 'Participantes')?.value, '2');
-    assert.equal(embed.fields?.find((field) => field.name === 'Tiempo restante')?.value, '2 min');
+    assert.equal(embed.fields?.find((field) => field.name === 'Cierra')?.value,
+      `<t:${Math.floor(giveaway.endsAt / 1000)}:F> (<t:${Math.floor(giveaway.endsAt / 1000)}:R>)`);
     assert.match(embed.footer?.text ?? '', new RegExp(`/sorteo cerrar id:${id}`));
-    assert.equal(openEmbed(giveaway, 3, now + 60_000).toJSON().fields?.find((field) => field.name === 'Tiempo restante')?.value, '1 min');
+    assert.equal(openEmbed(giveaway, 3).toJSON().fields?.find((field) => field.name === 'Participantes')?.value, '3');
     assert.equal(closedEmbed(giveaway, [], 3).toJSON().title, `🏁 Sorteo #${id} · Prueba`);
   } finally { store.dispose(); }
-});
-
-test('el tiempo restante se expresa en días, horas y minutos', () => {
-  assert.equal(remainingTime(90_000, 0), '2 min');
-  assert.equal(remainingTime(59_000, 0), 'Menos de 1 minuto');
-  assert.equal(remainingTime(0, 0), 'Cerrando…');
 });
 
 test('los mensajes muestran el número del canal aunque el ID interno sea mayor', () => {

@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import Database from 'better-sqlite3';
-import { and, asc, count, desc, eq, gt, isNotNull, isNull, lte, max, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, isNotNull, isNull, lte, max, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { drawWinners } from './draw.js';
@@ -54,7 +54,7 @@ export class Store {
 
   activate(id: number, messageId: string): void {
     const result = this.db.update(giveaways)
-      .set({ messageId, status: 'open', renderedAt: Date.now() })
+      .set({ messageId, status: 'open' })
       .where(and(eq(giveaways.id, id), eq(giveaways.status, 'publishing'))).run();
     if (result.changes !== 1) throw new Error(`No se pudo activar el sorteo ${id}`);
   }
@@ -139,21 +139,10 @@ export class Store {
       .orderBy(asc(giveaways.endsAt)).limit(50).all().map((row) => row.id);
   }
 
-  refreshDueIds(now = Date.now()): number[] {
+  activeIds(now = Date.now()): number[] {
     return this.db.select({ id: giveaways.id }).from(giveaways)
-      .where(and(
-        eq(giveaways.status, 'open'),
-        gt(giveaways.endsAt, now),
-        isNotNull(giveaways.messageId),
-        or(isNull(giveaways.renderedAt), lte(giveaways.renderedAt, now - 60_000)),
-      ))
-      .orderBy(asc(giveaways.renderedAt), asc(giveaways.id))
-      .limit(50).all().map((row) => row.id);
-  }
-
-  markRendered(id: number, now = Date.now()): void {
-    this.db.update(giveaways).set({ renderedAt: now })
-      .where(and(eq(giveaways.id, id), eq(giveaways.status, 'open'))).run();
+      .where(and(eq(giveaways.status, 'open'), gt(giveaways.endsAt, now), isNotNull(giveaways.messageId)))
+      .all().map((row) => row.id);
   }
 
   unpublishedIds(): number[] {

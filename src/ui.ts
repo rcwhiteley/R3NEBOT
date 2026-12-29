@@ -17,22 +17,7 @@ export function giveawayButtons(): ActionRowBuilder<ButtonBuilder> {
   );
 }
 
-export function remainingTime(endsAt: number, now: number): string {
-  const milliseconds = endsAt - now;
-  if (milliseconds <= 0) return 'Cerrando…';
-  if (milliseconds < 60_000) return 'Menos de 1 minuto';
-  const minutes = Math.ceil(milliseconds / 60_000);
-  const days = Math.floor(minutes / 1_440);
-  const hours = Math.floor((minutes % 1_440) / 60);
-  const rest = minutes % 60;
-  return [
-    days ? `${days} d` : '',
-    hours ? `${hours} h` : '',
-    rest ? `${rest} min` : '',
-  ].filter(Boolean).join(' ');
-}
-
-export function openEmbed(giveaway: Giveaway, participantCount: number, now = Date.now()): EmbedBuilder {
+export function openEmbed(giveaway: Giveaway, participantCount: number): EmbedBuilder {
   return new EmbedBuilder()
     .setColor(BLUE)
     .setTitle(`🎉 Sorteo #${giveaway.channelNumber} · ${giveaway.name}`)
@@ -42,7 +27,6 @@ export function openEmbed(giveaway: Giveaway, participantCount: number, now = Da
       { name: 'Participantes', value: String(participantCount), inline: true },
       { name: 'Tipo', value: giveaway.weighted ? 'Con peso' : 'Sin peso', inline: true },
       { name: 'Repartidor', value: giveaway.distributorId ? `<@${giveaway.distributorId}>` : `<@${giveaway.creatorId}> (creador)`, inline: true },
-      { name: 'Tiempo restante', value: remainingTime(giveaway.endsAt, now), inline: true },
       { name: 'Cierra', value: `<t:${Math.floor(giveaway.endsAt / 1000)}:F> (<t:${Math.floor(giveaway.endsAt / 1000)}:R>)` },
     )
     .setFooter({ text: `Para cerrar en este canal: /sorteo cerrar id:${giveaway.channelNumber} · Peso independiente por canal` });

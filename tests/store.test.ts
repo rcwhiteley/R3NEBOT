@@ -165,20 +165,6 @@ test('recupera un sorteo vencido y sus participaciones después de reiniciar', (
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('programa una actualización del mensaje cada minuto mientras sigue abierto', () => {
-  const store = new Store(':memory:');
-  try {
-    const now = Date.now();
-    const id = create(store, 'channel', true, now + 180_000);
-    assert.equal(store.refreshDueIds(now + 59_000).includes(id), false);
-    assert.equal(store.refreshDueIds(now + 61_000).includes(id), true);
-    store.markRendered(id, now + 61_000);
-    assert.equal(store.refreshDueIds(now + 62_000).includes(id), false);
-    assert.equal(store.refreshDueIds(now + 122_000).includes(id), true);
-    assert.equal(store.refreshDueIds(now + 181_000).includes(id), false);
-  } finally { store.dispose(); }
-});
-
 test('la migración conserva sorteos de una base SQLite anterior', () => {
   const directory = mkdtempSync(join(tmpdir(), 'sorteos-migration-'));
   const file = join(directory, 'sorteos.sqlite');
@@ -233,7 +219,6 @@ test('la migración conserva sorteos de una base SQLite anterior', () => {
       assert.ok(updated.unpublishedIds().includes(secondId));
       assert.equal(updated.getByChannelNumber('guild', 'other-channel', 1)?.name, 'Otro canal');
       assert.deepEqual(updated.unannouncedIds(), []);
-      assert.equal(updated.refreshDueIds(now + 61_000).includes(id), true);
     } finally { updated.dispose(); }
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
