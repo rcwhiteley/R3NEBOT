@@ -17,7 +17,7 @@ import {
 import { chanceOfWinning } from './draw.js';
 import { hasSorteosRole, SORTEOS_ROLE_NAME } from './role-access.js';
 import { Store } from './store.js';
-import { closedEmbed, entriesPage, giveawayButtons, historyPage, openEmbed } from './ui.js';
+import { closedEmbed, entriesPage, giveawayButtons, historyPage, openEmbed, winnerAnnouncement } from './ui.js';
 
 const token = process.env.DISCORD_TOKEN;
 const clientId = process.env.DISCORD_CLIENT_ID;
@@ -39,7 +39,7 @@ const commands = [
         .addChoices({ name: 'Con peso', value: 'con_peso' }, { name: 'Sin peso', value: 'sin_peso' }))
       .addChannelOption((option) => option.setName('canal').setDescription('Canal donde se publicará; por defecto, este canal').addChannelTypes(ChannelType.GuildText)))
     .addSubcommand((command) => command.setName('cerrar').setDescription('Cerrar un sorteo antes de tiempo')
-      .addIntegerOption((option) => option.setName('id').setDescription('ID mostrado en el sorteo').setRequired(true).setMinValue(1))),
+      .addIntegerOption((option) => option.setName('id').setDescription('Número mostrado en el sorteo de este canal').setRequired(true).setMinValue(1))),
   new SlashCommandBuilder().setName('historial').setDescription('Tabla de sorteos con peso de este canal'),
 ].map((command) => command.toJSON());
 
@@ -119,6 +119,17 @@ async function publishClosed(id: number): Promise<void> {
   });
 }
 
+async function announceWinners(id: number): Promise<void> {
+  await queueMessageEdit(id, async () => {
+    const giveaway = store.get(id);
+    if (!giveaway || giveaway.status !== 'closed' || giveaway.announcedAt !== null) return;
+    const channel = await client.channels.fetch(giveaway.channelId);
+    if (!(channel instanceof TextChannel)) throw new Error(`No se pudo acceder al canal ${giveaway.channelId}`);
+    await channel.send(winnerAnnouncement(giveaway, store.winnerIds(id)));
+    store.markAnnounced(id);
+  });
+}
+
 let sweepRunning = false;
 async function sweep(): Promise<void> {
   if (sweepRunning) return;
@@ -129,6 +140,9 @@ async function sweep(): Promise<void> {
     }
     for (const id of store.unpublishedIds()) {
       try { await publishClosed(id); } catch (error) { console.error(`Error al publicar sorteo ${id}:`, error); }
+    }
+    for (const id of store.unannouncedIds()) {
+      try { await announceWinners(id); } catch (error) { console.error(`Error al anunciar ganadores del sorteo ${id}:`, error); }
     }
     for (const id of store.refreshDueIds()) {
       try { await refreshOpen(id); } catch (error) { console.error(`Error al actualizar sorteo ${id}:`, error); }
@@ -183,9 +197,9 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
 
   if (interaction.options.getSubcommand() === 'cerrar') {
     const id = interaction.options.getInteger('id', true);
-    const giveaway = store.get(id);
-    if (!giveaway || giveaway.guildId !== interaction.guildId) {
-      await interaction.reply({ content: 'No encontré ese sorteo en este servidor.', flags: MessageFlags.Ephemeral });
+    const giveaway = store.getByChannelNumber(interaction.guildId, interaction.channelId, id);
+    if (!giveaway) {
+      await interaction.reply({ content: 'No encontré ese sorteo en este canal.', flags: MessageFlags.Ephemeral });
       return;
     }
     if (giveaway.creatorId !== interaction.user.id) {
@@ -193,18 +207,19 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
       return;
     }
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const closed = store.settle(id, Date.now(), true);
+    const closed = store.settle(giveaway.id, Date.now(), true);
     if (!closed) {
       await interaction.editReply(`El sorteo #${id} ya estaba finalizado.`);
       return;
     }
-    try {
-      await publishClosed(id);
-      await interaction.editReply(`Sorteo #${id} finalizado.`);
-    } catch (error) {
-      console.error(`El sorteo ${id} cerró, pero no se pudo actualizar su mensaje:`, error);
-      await interaction.editReply(`Sorteo #${id} finalizado. Actualizaré su mensaje cuando Discord vuelva a permitirlo.`);
-    }
+    let pending = false;
+    try { await publishClosed(giveaway.id); }
+    catch (error) { pending = true; console.error(`No se pudo actualizar el sorteo ${giveaway.id}:`, error); }
+    try { await announceWinners(giveaway.id); }
+    catch (error) { pending = true; console.error(`No se pudo anunciar ganadores del sorteo ${giveaway.id}:`, error); }
+    await interaction.editReply(pending
+      ? `Sorteo #${id} finalizado. Reintentaré la actualización y el aviso de ganadores.`
+      : `Sorteo #${id} finalizado. Ganadores anunciados en <#${giveaway.channelId}>.`);
     return;
   }
 
@@ -237,7 +252,7 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
     if (posted) await posted.delete().catch(() => undefined);
     throw error;
   }
-  await interaction.editReply(`Sorteo #${id} publicado en <#${channel.id}>.`);
+  await interaction.editReply(`Sorteo #${store.get(id)!.channelNumber} publicado en <#${channel.id}>.`);
 }
 
 async function handleButton(interaction: ButtonInteraction): Promise<void> {
@@ -260,7 +275,7 @@ async function handleButton(interaction: ButtonInteraction): Promise<void> {
         await interaction.reply({ content: 'No encontré el sorteo.', flags: MessageFlags.Ephemeral });
         return;
       }
-      await interaction.update(entriesPage(store, giveaway.id, page, ownerId!));
+      await interaction.update(entriesPage(store, giveaway, page, ownerId!));
     }
     return;
   }
@@ -284,7 +299,7 @@ async function handleButton(interaction: ButtonInteraction): Promise<void> {
     return;
   }
   if (action === 'entries') {
-    await interaction.reply({ ...entriesPage(store, giveaway.id, 0, interaction.user.id), flags: MessageFlags.Ephemeral });
+    await interaction.reply({ ...entriesPage(store, giveaway, 0, interaction.user.id), flags: MessageFlags.Ephemeral });
     return;
   }
   if (action === 'chance') {

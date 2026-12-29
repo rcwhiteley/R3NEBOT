@@ -4,6 +4,7 @@ export const giveaways = sqliteTable('giveaways', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   guildId: text('guild_id').notNull(),
   channelId: text('channel_id').notNull(),
+  channelNumber: integer('channel_number').notNull().default(0),
   messageId: text('message_id'),
   creatorId: text('creator_id').notNull(),
   name: text('name').notNull(),
@@ -15,9 +16,11 @@ export const giveaways = sqliteTable('giveaways', {
   createdAt: integer('created_at').notNull(),
   closedAt: integer('closed_at'),
   publishedAt: integer('published_at'),
+  announcedAt: integer('announced_at'),
   renderedAt: integer('rendered_at'),
 }, (table) => [
   uniqueIndex('giveaways_message_id_unique').on(table.messageId),
+  uniqueIndex('giveaways_channel_number_unique').on(table.guildId, table.channelId, table.channelNumber),
   index('giveaways_due_idx').on(table.status, table.endsAt),
 ]);
 

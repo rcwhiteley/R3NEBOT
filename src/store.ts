@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import Database from 'better-sqlite3';
-import { and, asc, count, desc, eq, gt, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, isNotNull, isNull, lte, max, or, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { drawWinners } from './draw.js';
@@ -37,12 +37,18 @@ export class Store {
   }
 
   create(input: CreateGiveaway): number {
-    const result = this.db.insert(giveaways).values({
-      ...input,
-      status: 'publishing',
-      createdAt: Date.now(),
-    }).run();
-    return Number(result.lastInsertRowid);
+    return this.db.transaction((tx) => {
+      const lastNumber = tx.select({ number: max(giveaways.channelNumber) }).from(giveaways)
+        .where(and(eq(giveaways.guildId, input.guildId), eq(giveaways.channelId, input.channelId)))
+        .get()?.number ?? 0;
+      const result = tx.insert(giveaways).values({
+        ...input,
+        channelNumber: lastNumber + 1,
+        status: 'publishing',
+        createdAt: Date.now(),
+      }).run();
+      return Number(result.lastInsertRowid);
+    });
   }
 
   activate(id: number, messageId: string): void {
@@ -58,6 +64,14 @@ export class Store {
 
   get(id: number) {
     return this.db.select().from(giveaways).where(eq(giveaways.id, id)).get();
+  }
+
+  getByChannelNumber(guildId: string, channelId: string, channelNumber: number) {
+    return this.db.select().from(giveaways).where(and(
+      eq(giveaways.guildId, guildId),
+      eq(giveaways.channelId, channelId),
+      eq(giveaways.channelNumber, channelNumber),
+    )).get();
   }
 
   getByMessage(messageId: string) {
@@ -145,6 +159,17 @@ export class Store {
     return this.db.select({ id: giveaways.id }).from(giveaways)
       .where(and(eq(giveaways.status, 'closed'), sql`${giveaways.publishedAt} is null`))
       .orderBy(asc(giveaways.closedAt)).limit(50).all().map((row) => row.id);
+  }
+
+  unannouncedIds(): number[] {
+    return this.db.select({ id: giveaways.id }).from(giveaways)
+      .where(and(eq(giveaways.status, 'closed'), isNull(giveaways.announcedAt)))
+      .orderBy(asc(giveaways.closedAt)).limit(50).all().map((row) => row.id);
+  }
+
+  markAnnounced(id: number): void {
+    this.db.update(giveaways).set({ announcedAt: Date.now() })
+      .where(and(eq(giveaways.id, id), isNull(giveaways.announcedAt))).run();
   }
 
   settle(id: number, now = Date.now(), force = false): boolean {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Guild } from 'discord.js';
 import { Store } from '../src/store.js';
-import { closedEmbed, historyPage, openEmbed, remainingTime } from '../src/ui.js';
+import { closedEmbed, entriesPage, historyPage, openEmbed, remainingTime, winnerAnnouncement } from '../src/ui.js';
 
 test('el mensaje abierto identifica el sorteo y muestra participantes y tiempo restante', () => {
   const store = new Store(':memory:');
@@ -27,6 +27,26 @@ test('el tiempo restante se expresa en días, horas y minutos', () => {
   assert.equal(remainingTime(90_000, 0), '2 min');
   assert.equal(remainingTime(59_000, 0), 'Menos de 1 minuto');
   assert.equal(remainingTime(0, 0), 'Cerrando…');
+});
+
+test('los mensajes muestran el número del canal aunque el ID interno sea mayor', () => {
+  const store = new Store(':memory:');
+  try {
+    const input = {
+      guildId: 'guild', creatorId: 'admin', name: 'Prueba', prize: 'Premio',
+      winnerCount: 1, weighted: true, endsAt: Date.now() + 60_000,
+    };
+    store.create({ ...input, channelId: 'other-channel' });
+    const id = store.create({ ...input, channelId: 'channel' });
+    const giveaway = store.get(id)!;
+    assert.equal(id, 2);
+    assert.equal(giveaway.channelNumber, 1);
+    assert.match(openEmbed(giveaway, 0).toJSON().title ?? '', /Sorteo #1 · Prueba/);
+    assert.match(openEmbed(giveaway, 0).toJSON().footer?.text ?? '', /cerrar id:1/);
+    assert.match(closedEmbed(giveaway, [], 0).toJSON().title ?? '', /Sorteo #1 · Prueba/);
+    assert.match(entriesPage(store, giveaway, 0, 'owner').embeds[0]!.toJSON().title ?? '', /sorteo #1/);
+    assert.match(winnerAnnouncement(giveaway, []).content, /sorteo #1/);
+  } finally { store.dispose(); }
 });
 
 test('el historial usa el perfil actual del servidor y conserva un nombre de respaldo', async () => {
@@ -58,6 +78,24 @@ test('el historial usa el perfil actual del servidor y conserva un nombre de res
     assert.match(description, /Nombre del personaje/);
     assert.doesNotMatch(description, /Nombre antiguo/);
     assert.match(description, /Personaje guardado/);
+    assert.doesNotMatch(description, /·1111|·2222/);
     assert.deepEqual(requested.sort(), ['1111', '2222']);
+  } finally { store.dispose(); }
+});
+
+test('el aviso separado enumera a los ganadores y admite sorteos sin participantes', () => {
+  const store = new Store(':memory:');
+  try {
+    const id = store.create({
+      guildId: 'guild', channelId: 'channel', creatorId: 'admin', name: 'Prueba',
+      prize: 'Premio', winnerCount: 2, weighted: true, endsAt: Date.now() + 60_000,
+    });
+    const giveaway = store.get(id)!;
+    const announcement = winnerAnnouncement(giveaway, ['1111', '2222']);
+    assert.match(announcement.content, /Ganadores del sorteo #1/);
+    assert.match(announcement.content, /<@1111>/);
+    assert.match(announcement.content, /<@2222>/);
+    assert.deepEqual(announcement.allowedMentions, { users: ['1111', '2222'] });
+    assert.match(winnerAnnouncement(giveaway, []).content, /sin participantes/);
   } finally { store.dispose(); }
 });

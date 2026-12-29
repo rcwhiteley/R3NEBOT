@@ -5,11 +5,11 @@ Bot en TypeScript con Discord.js, SQLite y Drizzle ORM. Los sorteos y sus botone
 ## Funcionamiento
 
 - `/sorteo crear`: nombre, premios, duración en minutos (1 a 43 200), cantidad de ganadores (1 a 100), tipo con o sin peso y canal opcional. Requiere el rol **SORTEOS** en ese servidor.
-- `/sorteo cerrar id`: cierre anticipado. Solo puede usarlo quien creó ese sorteo y conserva el rol **SORTEOS** en ese servidor.
+- `/sorteo cerrar id`: cierre anticipado desde el **mismo canal** del sorteo, usando su número visible. Solo puede usarlo quien creó ese sorteo y conserva el rol **SORTEOS** en ese servidor.
 - Botones **Entrar**, **Salir**, **Participantes** y **Mis posibilidades**. Las listas y posibilidades son visibles solo para quien pulsa el botón.
 - `/historial`: tabla del **canal actual** con participaciones, victorias y ratio (`victorias / participaciones`) de sorteos **con peso**. Muestra el nombre actual del perfil de cada miembro en el servidor, con botones para cambiar de página. Es privada para quien ejecuta el comando.
 
-El mensaje público muestra **Sorteo #ID** en el título (ese ID sirve para `/sorteo cerrar`), el número de participantes y el tiempo restante. Se actualiza al entrar o salir alguien y, mientras esté abierto, aproximadamente cada minuto.
+El mensaje público muestra **Sorteo #N** en el título, el número de participantes y el tiempo restante. La numeración empieza en **#1 en cada canal**, independientemente de otros canales o servidores. El número visible sirve para `/sorteo cerrar` en ese canal. Se actualiza al entrar o salir alguien y, mientras esté abierto, aproximadamente cada minuto. Al finalizar, el bot edita el mensaje original y publica otro mensaje con los ganadores (o indica que no hubo participantes).
 
 El peso comienza en 1 para cada usuario y canal. Al cerrar un sorteo **con peso**, los participantes que no ganan suman 1 y cada ganador vuelve a 1. Salir antes del cierre no cuenta como participación. Los sorteos **sin peso** eligen de manera uniforme, y no afectan ni al peso ni al historial. Si hay menos participantes que premios, ganan todos los participantes. Se eligen ganadores distintos.
 
