@@ -388,7 +388,7 @@ client.on(Events.ClientReady, () => {
   started = true;
   void sweep();
   void refreshExistingOpenMessages().catch((error) => console.error('Error al actualizar sorteos abiertos:', error));
-  setInterval(() => { void sweep(); }, 15_000);
+  setInterval(() => { void sweep(); }, 60_000);
 });
 
 await registerCommands();
