@@ -145,13 +145,19 @@ async function sweep(): Promise<void> {
   if (sweepRunning) return;
   sweepRunning = true;
   try {
-    for (const id of store.dueIds()) {
-      try { store.settle(id); } catch (error) { console.error(`Error al cerrar sorteo ${id}:`, error); }
+    const pending = store.pendingWork();
+    for (const id of pending.dueIds) {
+      try {
+        if (store.settle(id)) {
+          pending.unpublishedIds.push(id);
+          pending.unannouncedIds.push(id);
+        }
+      } catch (error) { console.error(`Error al cerrar sorteo ${id}:`, error); }
     }
-    for (const id of store.unpublishedIds()) {
+    for (const id of pending.unpublishedIds) {
       try { await publishClosed(id); } catch (error) { console.error(`Error al publicar sorteo ${id}:`, error); }
     }
-    for (const id of store.unannouncedIds()) {
+    for (const id of pending.unannouncedIds) {
       try { await announceWinners(id); } catch (error) { console.error(`Error al anunciar ganadores del sorteo ${id}:`, error); }
     }
   } finally {

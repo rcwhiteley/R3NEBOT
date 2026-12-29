@@ -42,7 +42,7 @@ Sube `index.js`, `package.json`, `package-lock.json`, `tsconfig.json`, `src/` y 
 
 Si el panel muestra `Cannot find module './index.js'` y el error menciona `ts-node`, verifica el loader **NodeJS** y la ubicación de `index.js` en `/home/container`. Si falta el archivo, sincroniza el repositorio o súbelo a esa carpeta. Si los archivos quedaron dentro de una subcarpeta, coloca el contenido del proyecto en la raíz del contenedor.
 
-El bot revisa cierres pendientes cada minuto y recupera los cierres que vencieron mientras estuvo desconectado. Las migraciones incluidas se aplican al iniciar.
+El bot revisa cierres y avisos pendientes con una consulta cada minuto y recupera los sorteos que vencieron mientras estuvo desconectado. Las migraciones incluidas se aplican al iniciar.
 
 Referencias: [hosting de Cybrancee](https://cybrancee.com/discord-bot-hosting#features), [selección de loader](https://cybrancee.com/learn/knowledge-base/how-to-change-your-discord-bots-language/), [archivo de inicio en su panel](https://cybrancee.com/learn/knowledge-base/changing-discord-bot-startup-file-on-pterodactyl/), [versión de Node.js](https://cybrancee.com/learn/knowledge-base/how-to-change-the-nodejs-version-of-your-discord-bot/), [instalación de aplicaciones de Discord](https://docs.discord.com/developers/quick-start/getting-started).
 

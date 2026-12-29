@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import Database from 'better-sqlite3';
-import { and, asc, count, desc, eq, gt, isNotNull, isNull, lte, max, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, isNotNull, isNull, lte, max, or, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { drawWinners } from './draw.js';
@@ -137,6 +137,30 @@ export class Store {
     return this.db.select({ id: giveaways.id }).from(giveaways)
       .where(and(eq(giveaways.status, 'open'), lte(giveaways.endsAt, now)))
       .orderBy(asc(giveaways.endsAt)).limit(50).all().map((row) => row.id);
+  }
+
+  pendingWork(now = Date.now()): { dueIds: number[]; unpublishedIds: number[]; unannouncedIds: number[] } {
+    const rows = this.db.select({
+      id: giveaways.id,
+      status: giveaways.status,
+      publishedAt: giveaways.publishedAt,
+      announcedAt: giveaways.announcedAt,
+    }).from(giveaways).where(or(
+      and(eq(giveaways.status, 'open'), lte(giveaways.endsAt, now)),
+      and(eq(giveaways.status, 'closed'), or(isNull(giveaways.publishedAt), isNull(giveaways.announcedAt))),
+    )).orderBy(asc(giveaways.endsAt), asc(giveaways.id)).all();
+
+    const dueIds: number[] = [];
+    const unpublishedIds: number[] = [];
+    const unannouncedIds: number[] = [];
+    for (const row of rows) {
+      if (row.status === 'open') dueIds.push(row.id);
+      else {
+        if (row.publishedAt === null) unpublishedIds.push(row.id);
+        if (row.announcedAt === null) unannouncedIds.push(row.id);
+      }
+    }
+    return { dueIds, unpublishedIds, unannouncedIds };
   }
 
   activeIds(now = Date.now()): number[] {

@@ -84,6 +84,26 @@ test('el aviso de ganadores queda pendiente hasta marcarlo como enviado', () => 
   } finally { store.dispose(); }
 });
 
+test('una revisión reúne sorteos vencidos y avisos pendientes', () => {
+  const store = new Store(':memory:');
+  try {
+    const now = Date.now();
+    const due = create(store, 'due', true, now - 1);
+    create(store, 'future', true, now + 60_000);
+    const pending = create(store, 'pending', true, now + 60_000);
+    store.settle(pending, now, true);
+    const published = create(store, 'published', true, now + 60_000);
+    store.settle(published, now, true);
+    store.markPublished(published);
+
+    assert.deepEqual(store.pendingWork(now), {
+      dueIds: [due],
+      unpublishedIds: [pending],
+      unannouncedIds: [pending, published],
+    });
+  } finally { store.dispose(); }
+});
+
 test('solo el repartidor marca entregas y el estado persiste después de reiniciar', () => {
   const directory = mkdtempSync(join(tmpdir(), 'sorteos-entregas-'));
   const file = join(directory, 'sorteos.sqlite');
