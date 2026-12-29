@@ -188,6 +188,10 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
       await interaction.reply({ content: 'No encontré ese sorteo en este servidor.', flags: MessageFlags.Ephemeral });
       return;
     }
+    if (giveaway.creatorId !== interaction.user.id) {
+      await interaction.reply({ content: 'Solo quien creó este sorteo puede cerrarlo antes de tiempo.', flags: MessageFlags.Ephemeral });
+      return;
+    }
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const closed = store.settle(id, Date.now(), true);
     if (!closed) {
