@@ -7,7 +7,7 @@ Bot en TypeScript con Discord.js, SQLite y Drizzle ORM. Los sorteos y sus botone
 - `/sorteo crear`: nombre, premios, duración en minutos (1 a 43 200), cantidad de ganadores (1 a 100), tipo con o sin peso y canal opcional. Requiere el rol **SORTEOS** en ese servidor.
 - `/sorteo cerrar id`: cierre anticipado. Requiere el rol **SORTEOS** en ese servidor.
 - Botones **Entrar**, **Salir**, **Participantes** y **Mis posibilidades**. Las listas y posibilidades son visibles solo para quien pulsa el botón.
-- `/historial [canal]`: tabla de participaciones, victorias y ratio (`victorias / participaciones`) de sorteos **con peso**, con botones para cambiar de página. También es privada para quien ejecuta el comando.
+- `/historial`: tabla del **canal actual** con participaciones, victorias y ratio (`victorias / participaciones`) de sorteos **con peso**. Muestra el nombre actual del perfil de cada miembro en el servidor, con botones para cambiar de página. Es privada para quien ejecuta el comando.
 
 El mensaje público muestra **Sorteo #ID** en el título (ese ID sirve para `/sorteo cerrar`), el número de participantes y el tiempo restante. Se actualiza al entrar o salir alguien y, mientras esté abierto, aproximadamente cada minuto.
 

@@ -1,4 +1,4 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, type Guild } from 'discord.js';
 import type { Giveaway } from './schema.js';
 import type { Store } from './store.js';
 
@@ -87,20 +87,28 @@ export function entriesPage(store: Store, giveawayId: number, requestedPage: num
 }
 
 function cleanName(name: string): string {
-  return name.replace(/[\r\n\t`|]/g, ' ').trim().slice(0, 18).padEnd(18, ' ');
+  return name.replace(/[\r\n\t`|]/g, ' ').trim().slice(0, 24).padEnd(24, ' ');
 }
 
-export function historyPage(store: Store, guildId: string, channelId: string, requestedPage: number, ownerId: string) {
-  const total = store.historyCount(guildId, channelId);
+export async function historyPage(store: Store, guild: Guild, channelId: string, requestedPage: number, ownerId: string) {
+  const total = store.historyCount(guild.id, channelId);
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const page = Math.max(0, Math.min(requestedPage, pages - 1));
-  const rows = store.historyPage(guildId, channelId, page, PAGE_SIZE);
+  const rows = store.historyPage(guild.id, channelId, page, PAGE_SIZE);
+  const names = await Promise.all(rows.map(async (row) => {
+    try {
+      const member = await guild.members.fetch({ user: row.userId, force: true });
+      return member.displayName;
+    } catch {
+      return row.displayName;
+    }
+  }));
   const lines = rows.map((row, index) => {
     const ratio = `${(100 * row.wins / row.participations).toFixed(1)}%`;
-    return `${String(page * PAGE_SIZE + index + 1).padStart(2)} ${cleanName(`${row.displayName} ·${row.userId.slice(-4)}`)} ${String(row.participations).padStart(5)} ${String(row.wins).padStart(4)} ${ratio.padStart(6)}`;
+    return `${String(page * PAGE_SIZE + index + 1).padStart(2)} ${cleanName(names[index] ?? row.displayName)} ·${row.userId.slice(-4)} ${String(row.participations).padStart(5)} ${String(row.wins).padStart(4)} ${ratio.padStart(6)}`;
   });
   const table = lines.length
-    ? `\`\`\`text\n#  Usuario             Part. Gan.  Ratio\n${lines.join('\n')}\n\`\`\``
+    ? `\`\`\`text\n#  ${'Perfil del servidor'.padEnd(30)} Part. Gan.  Ratio\n${lines.join('\n')}\n\`\`\``
     : 'Todavía no hay sorteos con peso finalizados con participantes en este canal.';
   return {
     embeds: [new EmbedBuilder().setColor(BLUE).setTitle('Historial de sorteos con peso')

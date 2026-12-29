@@ -40,8 +40,7 @@ const commands = [
       .addChannelOption((option) => option.setName('canal').setDescription('Canal donde se publicará; por defecto, este canal').addChannelTypes(ChannelType.GuildText)))
     .addSubcommand((command) => command.setName('cerrar').setDescription('Cerrar un sorteo antes de tiempo')
       .addIntegerOption((option) => option.setName('id').setDescription('ID mostrado en el sorteo').setRequired(true).setMinValue(1))),
-  new SlashCommandBuilder().setName('historial').setDescription('Tabla de sorteos con peso por canal')
-    .addChannelOption((option) => option.setName('canal').setDescription('Canal a consultar; por defecto, este canal').addChannelTypes(ChannelType.GuildText)),
+  new SlashCommandBuilder().setName('historial').setDescription('Tabla de sorteos con peso de este canal'),
 ].map((command) => command.toJSON());
 
 async function registerCommands(): Promise<void> {
@@ -170,12 +169,9 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
   }
 
   if (interaction.commandName === 'historial') {
-    const channel = interaction.options.getChannel('canal') ?? interaction.channel;
-    if (!(channel instanceof TextChannel)) {
-      await interaction.reply({ content: 'Elige un canal de texto.', flags: MessageFlags.Ephemeral });
-      return;
-    }
-    await interaction.reply({ ...historyPage(store, interaction.guildId, channel.id, 0, interaction.user.id), flags: MessageFlags.Ephemeral });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const guild = interaction.guild ?? await client.guilds.fetch(interaction.guildId);
+    await interaction.editReply(await historyPage(store, guild, interaction.channelId, 0, interaction.user.id));
     return;
   }
 
@@ -251,7 +247,9 @@ async function handleButton(interaction: ButtonInteraction): Promise<void> {
     if (!interaction.guildId) return;
     const page = Number(pageText);
     if (kind === 'history') {
-      await interaction.update(historyPage(store, interaction.guildId, scopeId!, page, ownerId!));
+      await interaction.deferUpdate();
+      const guild = interaction.guild ?? await client.guilds.fetch(interaction.guildId);
+      await interaction.editReply(await historyPage(store, guild, interaction.channelId, page, ownerId!));
     } else {
       const giveaway = store.get(Number(scopeId));
       if (!giveaway || giveaway.guildId !== interaction.guildId) {
@@ -272,7 +270,10 @@ async function handleButton(interaction: ButtonInteraction): Promise<void> {
   const action = interaction.customId.slice('giveaway:'.length);
   if (action === 'join' || action === 'leave') {
     const result = action === 'join'
-      ? store.join(giveaway.id, interaction.user.id, interaction.user.displayName)
+      ? store.join(giveaway.id, interaction.user.id,
+        interaction.member instanceof GuildMember
+          ? interaction.member.displayName
+          : interaction.member?.nick ?? interaction.user.displayName)
       : store.leave(giveaway.id, interaction.user.id);
     await interaction.reply({ content: replyText(result), flags: MessageFlags.Ephemeral });
     if (result === 'joined' || result === 'left') scheduleRefresh(giveaway.id);
